@@ -18,9 +18,34 @@
                 <div class="archive-tag">{{ __('News') }}<span class="sub">{{ $newsItem->published_at->translatedFormat('j F Y') }}</span></div>
                 <h3 dir="auto">{{ $title }}</h3>
 
-                @foreach($newsItem->paragraphs() as $paragraph)
-                    <p dir="auto">{{ $paragraph }}</p>
+                @foreach($newsItem->contentBlocks() as $block)
+                    @if($block['type'] === 'heading')
+                        <h4 class="news-detail__heading" dir="auto">{{ $block['text'] }}</h4>
+                    @else
+                        <p dir="auto">{{ $block['text'] }}</p>
+                    @endif
                 @endforeach
+
+                @php($sources = $newsItem->credibleSources())
+                @if($sources !== [])
+                    <div class="news-detail__sources">
+                        <h4 class="news-detail__heading">{{ __('Credible Sources') }}</h4>
+                        <ul>
+                            @foreach($sources as $source)
+                                <li><a href="{{ $source['url'] }}" target="_blank" rel="noopener noreferrer">{{ $source['title'] }}</a></li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
+                @php($hashtags = $newsItem->hashtagList())
+                @if($hashtags !== [])
+                    <div class="news-detail__hashtags" aria-label="{{ __('Suggested Hashtags') }}">
+                        @foreach($hashtags as $tag)
+                            <span class="news-detail__hashtag">{{ $tag }}</span>
+                        @endforeach
+                    </div>
+                @endif
 
                 <a class="archive-readmore" href="{{ localized_route('media') }}">{{ __('Back to news') }}</a>
             </div>

@@ -234,6 +234,7 @@ Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
     Route::put('/account', [AuthController::class, 'updateAccount'])->name('account.update');
 
     Route::resource('activities', ActivityController::class)->except(['show']);
+    Route::post('news/generate', [NewsController::class, 'generate'])->name('news.generate');
     Route::resource('news', NewsController::class)->except(['show']);
     Route::resource('galeries', GaleryController::class)->except(['show']);
     Route::resource('verifications', AdminVerificationController::class)->except(['show']);

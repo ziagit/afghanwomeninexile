@@ -44,6 +44,13 @@ return [
         'model' => env('AI_GATEWAY_MODEL'),
     ],
 
+    'gemini' => [
+        'key' => env('GOOGLE_GEMINI_API_KEY'),
+        'model' => env('GOOGLE_GEMINI_MODEL', 'gemini-2.5-flash'),
+        'base_url' => env('GOOGLE_GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
+        'schedule_time' => env('GEMINI_NEWS_SCHEDULE_TIME', '09:00'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

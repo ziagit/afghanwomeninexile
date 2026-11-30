@@ -127,6 +127,27 @@ return [
         'bank_details' => [],
     ],
 
+    // Exclusive verified sources used by the Gemini automated news editor.
+    'automated_news_sources' => [
+        'Regional outlets' => [
+            ['name' => 'Amu TV', 'domains' => ['amu.tv']],
+            ['name' => 'Hasht-e Subh', 'domains' => ['8am.media', '8am.af']],
+            ['name' => 'Afghanistan International', 'domains' => ['afintl.com']],
+            ['name' => 'Etilaat Roz', 'domains' => ['etilaatroz.com']],
+            ['name' => 'AWNA', 'domains' => ['awna.af', 'awna.org']],
+        ],
+        'Global broadcasters' => [
+            ['name' => 'BBC', 'domains' => ['bbc.com', 'bbc.co.uk']],
+        ],
+        'International bodies' => [
+            ['name' => 'UN Women', 'domains' => ['unwomen.org']],
+            ['name' => 'OCHA', 'domains' => ['unocha.org']],
+            ['name' => 'UNAMA', 'domains' => ['unama.unmissions.org']],
+            ['name' => 'Amnesty International', 'domains' => ['amnesty.org']],
+            ['name' => 'Human Rights Watch', 'domains' => ['hrw.org']],
+        ],
+    ],
+
     'about_blocks' => [
         [
             'eyebrow' => 'Mission',

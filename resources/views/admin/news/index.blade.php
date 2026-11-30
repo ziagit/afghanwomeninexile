@@ -4,7 +4,15 @@
 <section class="admin-card">
     <div class="section-head">
         <h2>News</h2>
-        <a href="{{ route('admin.news.create') }}">Create news</a>
+        <div class="section-head__actions">
+            @if (\App\Services\GeminiNewsEditor::isConfigured())
+                <form action="{{ route('admin.news.generate') }}" method="post" onsubmit="return confirm('Research today\'s top Afghan women\'s rights news with Gemini, publish it, and share to Facebook?');">
+                    @csrf
+                    <button type="submit" class="btn btn-outline">Generate AI news</button>
+                </form>
+            @endif
+            <a href="{{ route('admin.news.create') }}">Create news</a>
+        </div>
     </div>
 
     <form class="admin-search" method="get" action="{{ route('admin.news.index') }}">

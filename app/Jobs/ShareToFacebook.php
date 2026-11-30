@@ -41,14 +41,24 @@ class ShareToFacebook implements ShouldQueue
         $this->item->forceFill(['facebook_error' => Str::limit($exception->getMessage(), 500)])->save();
     }
 
-    // English title and opening text, then the Dari title when one was entered.
+    // English title and opening text, then the Dari title and hashtags when entered.
     private function message(): string
     {
         $item = $this->item;
-        $paragraphs = preg_split("/\R{2,}/", trim((string) $item->body)) ?: [];
-        $excerpt = Str::limit(implode("\n\n", array_slice(array_filter(array_map('trim', $paragraphs)), 0, 2)), 600);
+        $paragraphs = $item instanceof News
+            ? array_values(array_map(
+                static fn (array $block): string => $block['text'],
+                array_filter(
+                    $item->contentBlocks((string) $item->body),
+                    static fn (array $block): bool => $block['type'] === 'paragraph',
+                ),
+            ))
+            : array_values(array_filter(array_map('trim', preg_split("/\R{2,}/", trim((string) $item->body)) ?: [])));
 
-        return collect([$item->title, $excerpt, $item->title_fa])->filter()->implode("\n\n");
+        $excerpt = Str::limit(implode("\n\n", array_slice($paragraphs, 0, 2)), 600);
+        $hashtags = $item instanceof News ? implode(' ', $item->hashtagList()) : '';
+
+        return collect([$item->title, $excerpt, $item->title_fa, $hashtags])->filter()->implode("\n\n");
     }
 
     private function link(): string

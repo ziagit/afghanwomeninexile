@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Jobs\ShareToFacebook;
 use App\Models\News;
+use App\Services\AutomatedNewsPublisher;
 use App\Services\FacebookPage;
+use App\Services\GeminiNewsEditor;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Throwable;
 
 class NewsController extends Controller
 {
@@ -87,6 +90,35 @@ class NewsController extends Controller
         return redirect()->route('admin.news.index')->with('status', 'News deleted successfully.');
     }
 
+    public function generate(AutomatedNewsPublisher $publisher): RedirectResponse
+    {
+        if (! GeminiNewsEditor::isConfigured()) {
+            return redirect()->route('admin.news.index')
+                ->with('upload_error', 'Gemini API is not configured. Set GOOGLE_GEMINI_API_KEY in .env first.');
+        }
+
+        try {
+            $result = $publisher->publish(shareToFacebook: true, syncFacebook: false, force: true);
+        } catch (Throwable $exception) {
+            return redirect()->route('admin.news.index')
+                ->with('upload_error', 'Could not generate automated news: ' . $exception->getMessage());
+        }
+
+        if ($result['status'] !== 'published' || ! $result['news'] instanceof News) {
+            return redirect()->route('admin.news.index')
+                ->with('status', 'No verified news story from the past 24 hours was found from credible sources.');
+        }
+
+        $note = match ($result['facebook']) {
+            'queued' => ' It will be shared to Facebook shortly.',
+            'not_configured' => ' Facebook is not configured, so it was not shared.',
+            default => '',
+        };
+
+        return redirect()->route('admin.news.index')
+            ->with('status', 'Automated news published: "' . $result['news']->title . '".' . $note);
+    }
+
     private function validateRequest(Request $request): array
     {
         return $request->validate([
@@ -94,6 +126,7 @@ class NewsController extends Controller
             'title_fa' => ['nullable', 'string', 'max:255'],
             'body' => ['required', 'string'],
             'body_fa' => ['nullable', 'string'],
+            'hashtags' => ['nullable', 'string', 'max:500'],
             'published_at' => ['required', 'date'],
             'image' => ['nullable', 'image', 'max:1024'],
         ], [

@@ -24,7 +24,7 @@
             <div class="field">
                 <label for="body">Text</label>
                 <textarea id="body" name="body" rows="10" required>{{ old('body', $newsItem->body) }}</textarea>
-                <span class="form-note">Leave an empty line between paragraphs.</span>
+                <span class="form-note">Leave an empty line between paragraphs. Start a line with ## for a section heading.</span>
                 @error('body')<span class="field-error">{{ $message }}</span>@enderror
             </div>
         </fieldset>
@@ -43,6 +43,13 @@
             </div>
             <span class="form-note" lang="en" dir="ltr">Empty Dari fields show the English text on the Dari site.</span>
         </fieldset>
+    </div>
+
+    <div class="field">
+        <label for="hashtags">Social media hashtags (optional)</label>
+        <input id="hashtags" name="hashtags" type="text" value="{{ old('hashtags', $newsItem->hashtags) }}" placeholder="#AfghanWomen #Afghanistan #HumanRights #MAWIE">
+        <span class="form-note">Included on the news page and appended when shared to Facebook.</span>
+        @error('hashtags')<span class="field-error">{{ $message }}</span>@enderror
     </div>
 
     <div class="field">

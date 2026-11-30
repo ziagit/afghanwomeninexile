@@ -57,21 +57,27 @@ class GeminiNewsEditor
         $rawText = '';
         $geminiPayload = [];
         $geminiError = null;
-        $provider = 'Gemini (' . config('services.gemini.model', 'gemini-2.5-flash') . ')';
+        $provider = 'Gemini';
 
         if (self::hasGeminiKey()) {
-            try {
-                [$rawText, $geminiPayload] = $this->callGemini($systemPrompt, $userPrompt, useSearch: $feedArticles === []);
-            } catch (Throwable $exception) {
-                $geminiError = $exception;
+            foreach ($this->geminiModelsToTry() as $model) {
+                try {
+                    [$rawText, $geminiPayload] = $this->callGemini($model, $systemPrompt, $userPrompt, useSearch: $feedArticles === []);
+                    $provider = 'Gemini (' . $model . ')';
+                    $geminiError = null;
+                    break;
+                } catch (Throwable $exception) {
+                    $geminiError = $exception;
 
-                if (! AiGateway::isConfigured()) {
-                    throw $exception;
+                    Log::info('Gemini model unavailable; trying next fallback', [
+                        'model' => $model,
+                        'error' => $exception->getMessage(),
+                    ]);
                 }
+            }
 
-                Log::info('Gemini API unavailable; falling back to AiGateway with verified RSS feeds', [
-                    'error' => $exception->getMessage(),
-                ]);
+            if ($rawText === '' && $geminiError !== null && ! AiGateway::isConfigured()) {
+                throw $geminiError;
             }
         }
 
@@ -128,10 +134,23 @@ class GeminiNewsEditor
         ];
     }
 
-    /** @return array{0: string, 1: array<string, mixed>} */
-    private function callGemini(string $systemPrompt, string $userPrompt, bool $useSearch): array
+    /** @return array<int, string> */
+    private function geminiModelsToTry(): array
     {
-        $model = (string) config('services.gemini.model', 'gemini-2.5-flash');
+        $primary = trim((string) config('services.gemini.model', 'gemini-3.5-flash'));
+        $fallbacks = config('services.gemini.fallback_models', ['gemini-3.5-flash', 'gemini-3.5-flash-lite']);
+
+        $models = array_filter(array_map(
+            static fn ($m): string => trim((string) $m),
+            [$primary, ...(is_array($fallbacks) ? $fallbacks : [])],
+        ));
+
+        return array_values(array_unique($models));
+    }
+
+    /** @return array{0: string, 1: array<string, mixed>} */
+    private function callGemini(string $model, string $systemPrompt, string $userPrompt, bool $useSearch): array
+    {
         $baseUrl = rtrim((string) config('services.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
         $endpoint = $baseUrl . '/models/' . rawurlencode($model) . ':generateContent';
 
@@ -164,7 +183,7 @@ class GeminiNewsEditor
             'x-goog-api-key' => (string) config('services.gemini.key'),
         ])
             ->acceptJson()
-            ->timeout(120)
+            ->timeout(45)
             ->post($endpoint, $body);
 
         if ($response->failed()) {

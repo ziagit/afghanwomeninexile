@@ -46,7 +46,8 @@ return [
 
     'gemini' => [
         'key' => env('GOOGLE_GEMINI_API_KEY'),
-        'model' => env('GOOGLE_GEMINI_MODEL', 'gemini-2.5-flash'),
+        'model' => env('GOOGLE_GEMINI_MODEL', 'gemini-3.5-flash'),
+        'fallback_models' => ['gemini-3.5-flash', 'gemini-3.5-flash-lite'],
         'base_url' => env('GOOGLE_GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
         'schedule_time' => env('GEMINI_NEWS_SCHEDULE_TIME', '09:00'),
     ],

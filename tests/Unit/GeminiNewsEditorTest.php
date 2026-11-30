@@ -5,8 +5,10 @@ namespace Tests\Unit;
 use App\Jobs\ShareToFacebook;
 use App\Models\News;
 use App\Services\GeminiNewsEditor;
+use App\Services\SourceImageDownloader;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class GeminiNewsEditorTest extends TestCase
@@ -261,5 +263,56 @@ XML;
         ]);
         $englishMessage = $method->invoke(new ShareToFacebook($englishOnly));
         $this->assertSame("New office opened\n\nFirst paragraph.\n\nSecond paragraph.", $englishMessage);
+    }
+
+    public function test_source_image_downloader_fetches_og_image_and_saves_optimized_jpeg(): void
+    {
+        Storage::fake('public');
+
+        $gd = imagecreatetruecolor(1600, 900);
+        imagefill($gd, 0, 0, imagecolorallocate($gd, 90, 40, 80));
+        ob_start();
+        imagepng($gd);
+        $pngBytes = (string) ob_get_clean();
+        imagedestroy($gd);
+
+        $tiny = imagecreatetruecolor(80, 80);
+        ob_start();
+        imagepng($tiny);
+        $tinyBytes = (string) ob_get_clean();
+        imagedestroy($tiny);
+
+        Http::fake([
+            'https://www.afintl.com/en/story-1' => Http::response(
+                '<html><head><meta property="og:image" content="https://i.afintl.com/photo.png?w=1600&amp;h=900"></head></html>',
+                200,
+            ),
+            'https://i.afintl.com/photo.png?w=1600&h=900' => Http::response($pngBytes, 200, ['Content-Type' => 'image/png']),
+            'https://amu.tv/tiny.png' => Http::response($tinyBytes, 200, ['Content-Type' => 'image/png']),
+            '*' => Http::response('', 404),
+        ]);
+
+        $downloader = app(SourceImageDownloader::class);
+
+        $stored = $downloader->downloadFromSources([
+            ['title' => 'Afghanistan International', 'url' => 'https://www.afintl.com/en/story-1'],
+        ]);
+
+        $this->assertNotNull($stored);
+        $this->assertStringStartsWith('admin/news/auto-', $stored);
+        $this->assertStringEndsWith('.jpg', $stored);
+        Storage::disk('public')->assertExists($stored);
+
+        // Verify oversized 1600x900 PNG was resized to max 1200px wide JPEG.
+        $savedBytes = Storage::disk('public')->get($stored);
+        $savedImage = imagecreatefromstring($savedBytes);
+        $this->assertNotFalse($savedImage);
+        $this->assertSame(1200, imagesx($savedImage));
+        $this->assertSame(675, imagesy($savedImage));
+        imagedestroy($savedImage);
+
+        // Tiny icons below minimum dimensions are rejected cleanly.
+        $rejected = $downloader->downloadFromSources([], ['https://amu.tv/tiny.png']);
+        $this->assertNull($rejected);
     }
 }

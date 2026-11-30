@@ -10,8 +10,10 @@ use Throwable;
 // website News item, and sharing it to the organization's Facebook Page.
 class AutomatedNewsPublisher
 {
-    public function __construct(private readonly GeminiNewsEditor $editor)
-    {
+    public function __construct(
+        private readonly GeminiNewsEditor $editor,
+        private readonly SourceImageDownloader $images,
+    ) {
     }
 
     /**
@@ -47,6 +49,11 @@ class AutomatedNewsPublisher
             ];
         }
 
+        $imagePath = $this->images->downloadFromSources(
+            $draft['sources'],
+            $draft['image_candidates'] ?? [],
+        );
+
         $news = News::create([
             'title' => $draft['title'],
             'title_fa' => $draft['title_fa'],
@@ -54,6 +61,7 @@ class AutomatedNewsPublisher
             'body_fa' => $draft['body_fa'],
             'sources' => $draft['sources'],
             'hashtags' => $draft['hashtags'],
+            'image' => $imagePath,
             'is_automated' => true,
             'published_at' => today(),
         ]);

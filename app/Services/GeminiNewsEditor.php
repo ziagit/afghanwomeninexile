@@ -122,6 +122,7 @@ class GeminiNewsEditor
         }
 
         $hashtags = $this->normalizeHashtags($decoded['hashtags'] ?? []);
+        $imageCandidates = $this->matchingFeedImages($sources, $feedArticles);
 
         return [
             'provider' => $provider,
@@ -131,6 +132,7 @@ class GeminiNewsEditor
             'body_fa' => $bodyFa !== '' ? $bodyFa : null,
             'hashtags' => $hashtags,
             'sources' => $sources,
+            'image_candidates' => $imageCandidates,
         ];
     }
 
@@ -534,5 +536,33 @@ class GeminiNewsEditor
         }
 
         return implode(' ', array_slice($tags, 0, 8));
+    }
+
+    /**
+     * Collect RSS image URLs for the feed articles cited in the drafted story.
+     *
+     * @param  array<int, array{title: string, url: string}>  $sources
+     * @param  array<int, array<string, mixed>>  $feedArticles
+     * @return array<int, string>
+     */
+    private function matchingFeedImages(array $sources, array $feedArticles): array
+    {
+        $byUrl = [];
+        foreach ($feedArticles as $article) {
+            $img = trim((string) ($article['image_url'] ?? ''));
+            if ($img !== '') {
+                $byUrl[strtolower(rtrim((string) ($article['url'] ?? ''), '/'))] = $img;
+            }
+        }
+
+        $images = [];
+        foreach ($sources as $source) {
+            $key = strtolower(rtrim($source['url'], '/'));
+            if (isset($byUrl[$key]) && ! in_array($byUrl[$key], $images, true)) {
+                $images[] = $byUrl[$key];
+            }
+        }
+
+        return $images;
     }
 }

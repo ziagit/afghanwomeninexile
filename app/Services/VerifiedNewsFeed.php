@@ -203,9 +203,12 @@ class VerifiedNewsFeed
         $description = $this->cleanText((string) $node->description);
 
         $contentEncoded = $node->children('http://purl.org/rss/1.0/modules/content/')->encoded ?? null;
+        $rawHtml = (string) ($contentEncoded ?: $node->description);
         if ($contentEncoded && mb_strlen($description) < 160) {
             $description = $this->cleanText((string) $contentEncoded);
         }
+
+        $imageUrl = $this->extractRssImageUrl($node, $rawHtml);
 
         $sourceName = $entry['source'];
         $sourceAttrUrl = isset($node->source) ? trim((string) $node->source['url']) : '';
@@ -220,7 +223,7 @@ class VerifiedNewsFeed
             return null;
         }
 
-        return $this->buildCandidate($title, $link, $description, $pubDate, [...$entry, 'source' => $sourceName], $cutoff);
+        return $this->buildCandidate($title, $link, $description, $pubDate, [...$entry, 'source' => $sourceName], $cutoff, $imageUrl);
     }
 
     /**
@@ -246,14 +249,16 @@ class VerifiedNewsFeed
         }
 
         $pubDate = trim((string) ($node->published ?: $node->updated));
-        $description = $this->cleanText((string) ($node->summary ?: $node->content));
+        $rawHtml = (string) ($node->summary ?: $node->content);
+        $description = $this->cleanText($rawHtml);
+        $imageUrl = $this->extractRssImageUrl($node, $rawHtml);
 
-        return $this->buildCandidate($title, $link, $description, $pubDate, $entry, $cutoff);
+        return $this->buildCandidate($title, $link, $description, $pubDate, $entry, $cutoff, $imageUrl);
     }
 
     /**
      * @param  array{source: string, domains: array<int, string>, afghan_focused: bool, feed: string}  $entry
-     * @return array{source: string, title: string, url: string, summary: string, published_at: string, score: int}|null
+     * @return array{source: string, title: string, url: string, summary: string, published_at: string, score: int, image_url: string|null}|null
      */
     private function buildCandidate(
         string $title,
@@ -262,6 +267,7 @@ class VerifiedNewsFeed
         string $pubDate,
         array $entry,
         Carbon $cutoff,
+        ?string $imageUrl = null,
     ): ?array {
         if ($title === '' || $link === '' || $pubDate === '') {
             return null;
@@ -296,7 +302,42 @@ class VerifiedNewsFeed
             'summary' => Str::limit($description, 600),
             'published_at' => $publishedAt->toIso8601String(),
             'score' => $score,
+            'image_url' => $imageUrl,
         ];
+    }
+
+    private function extractRssImageUrl(SimpleXMLElement $node, string $rawHtml): ?string
+    {
+        $media = $node->children('http://search.yahoo.com/mrss/');
+        if (isset($media->content)) {
+            foreach ($media->content as $item) {
+                $url = trim((string) $item['url']);
+                if ($url !== '' && preg_match('#^https?://#i', $url)) {
+                    return html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                }
+            }
+        }
+
+        if (isset($media->thumbnail)) {
+            $url = trim((string) $media->thumbnail['url']);
+            if ($url !== '' && preg_match('#^https?://#i', $url)) {
+                return html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+
+        if (isset($node->enclosure)) {
+            $type = strtolower((string) $node->enclosure['type']);
+            $url = trim((string) $node->enclosure['url']);
+            if ($url !== '' && preg_match('#^https?://#i', $url) && ($type === '' || str_starts_with($type, 'image/'))) {
+                return html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+
+        if ($rawHtml !== '' && preg_match('/<img[^>]+src=["\'](https?:\/\/[^"\']+)["\']/i', $rawHtml, $matches)) {
+            return html_entity_decode(trim($matches[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+
+        return null;
     }
 
     /** @param array<int, string> $domains */

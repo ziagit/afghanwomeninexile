@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\News;
 use App\Services\AutomatedNewsPublisher;
 use App\Services\GeminiNewsEditor;
+use App\Services\SourceImageDownloader;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -60,6 +61,9 @@ class PublishAutomatedNews extends Command
             $this->line('AI provider: ' . $result['provider']);
         }
         $this->line('Website URL: ' . route('media.show', $news));
+        if ($news->image) {
+            $this->line('Image: ' . asset('storage/' . $news->image));
+        }
         if ($news->hashtags) {
             $this->line('Hashtags: ' . $news->hashtags);
         }
@@ -116,6 +120,15 @@ class PublishAutomatedNews extends Command
             foreach ($draft['sources'] as $source) {
                 $this->line(' - ' . $source['title'] . ' (' . $source['url'] . ')');
             }
+        }
+
+        $imageUrls = app(SourceImageDownloader::class)->discoverImageUrls(
+            $draft['sources'],
+            $draft['image_candidates'] ?? [],
+        );
+        if ($imageUrls !== []) {
+            $this->newLine();
+            $this->line('Source image: ' . $imageUrls[0]);
         }
 
         return self::SUCCESS;

@@ -57,6 +57,7 @@ class GeminiNewsEditor
         $rawText = '';
         $geminiPayload = [];
         $geminiError = null;
+        $provider = 'Gemini (' . config('services.gemini.model', 'gemini-2.5-flash') . ')';
 
         if (self::hasGeminiKey()) {
             try {
@@ -82,6 +83,10 @@ class GeminiNewsEditor
 
                 return null;
             }
+
+            $provider = $geminiError !== null
+                ? 'AiGateway (fallback — Gemini failed: ' . Str::limit($geminiError->getMessage(), 120) . ')'
+                : 'AiGateway';
 
             $rawText = $this->gateway->chat([
                 ['role' => 'system', 'content' => $systemPrompt],
@@ -113,6 +118,7 @@ class GeminiNewsEditor
         $hashtags = $this->normalizeHashtags($decoded['hashtags'] ?? []);
 
         return [
+            'provider' => $provider,
             'title' => Str::limit($title, 255, ''),
             'title_fa' => $titleFa !== '' ? Str::limit($titleFa, 255, '') : null,
             'body' => $body,

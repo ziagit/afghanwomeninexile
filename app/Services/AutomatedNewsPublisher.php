@@ -62,6 +62,7 @@ class AutomatedNewsPublisher
 
         return [
             'status' => 'published',
+            'provider' => $draft['provider'] ?? null,
             'news' => $news->fresh(),
             'facebook' => $facebookStatus,
         ];

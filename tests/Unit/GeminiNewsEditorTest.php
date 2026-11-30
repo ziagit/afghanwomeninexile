@@ -187,6 +187,7 @@ XML;
         $draft = app(GeminiNewsEditor::class)->draftTopStory();
 
         $this->assertNotNull($draft);
+        $this->assertStringStartsWith('AiGateway (fallback', $draft['provider']);
         $this->assertSame('Afghan Women Activists Renew Urgent Call for Girls Education', $draft['title']);
         $this->assertSame('https://amu.tv/2026/afghan-women-education-appeal', $draft['sources'][0]['url']);
         $this->assertSame('#AfghanWomen #LetAfghanGirlsLearn #MAWIE', $draft['hashtags']);

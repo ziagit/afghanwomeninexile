@@ -56,6 +56,9 @@ class PublishAutomatedNews extends Command
 
         $news = $result['news'];
         $this->info('Published news #' . $news->id . ': ' . $news->title);
+        if (! empty($result['provider'])) {
+            $this->line('AI provider: ' . $result['provider']);
+        }
         $this->line('Website URL: ' . route('media.show', $news));
         if ($news->hashtags) {
             $this->line('Hashtags: ' . $news->hashtags);
@@ -96,6 +99,7 @@ class PublishAutomatedNews extends Command
         }
 
         $this->info('[DRY RUN] Drafted top story (not saved or posted):');
+        $this->line('AI provider: ' . $draft['provider']);
         $this->newLine();
         $this->line('Headline: ' . $draft['title']);
         if ($draft['title_fa']) {

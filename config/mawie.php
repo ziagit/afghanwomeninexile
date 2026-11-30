@@ -127,24 +127,105 @@ return [
         'bank_details' => [],
     ],
 
-    // Exclusive verified sources used by the Gemini automated news editor.
+    // Exclusive verified sources used by the automated news editor (with official RSS feeds).
     'automated_news_sources' => [
         'Regional outlets' => [
-            ['name' => 'Amu TV', 'domains' => ['amu.tv']],
-            ['name' => 'Hasht-e Subh', 'domains' => ['8am.media', '8am.af']],
-            ['name' => 'Afghanistan International', 'domains' => ['afintl.com']],
-            ['name' => 'Etilaat Roz', 'domains' => ['etilaatroz.com']],
-            ['name' => 'AWNA', 'domains' => ['awna.af', 'awna.org']],
+            [
+                'name' => 'Amu TV',
+                'domains' => ['amu.tv'],
+                'afghan_focused' => true,
+                'feeds' => [
+                    'https://amu.tv/feed/',
+                    'https://amu.tv/fa/feed/',
+                ],
+            ],
+            [
+                'name' => 'Hasht-e Subh',
+                'domains' => ['8am.media', '8am.af'],
+                'afghan_focused' => true,
+                'feeds' => [
+                    'https://8am.media/eng/feed/',
+                    'https://8am.media/fa/feed/',
+                ],
+            ],
+            [
+                'name' => 'Afghanistan International',
+                'domains' => ['afintl.com'],
+                'afghan_focused' => true,
+                'feeds' => [
+                    'https://www.afintl.com/en/feed',
+                    'https://www.afintl.com/feed',
+                ],
+            ],
+            [
+                'name' => 'Etilaat Roz',
+                'domains' => ['etilaatroz.com'],
+                'afghan_focused' => true,
+                'feeds' => [
+                    'https://www.etilaatroz.com/feed/',
+                ],
+            ],
+            [
+                'name' => 'AWNA',
+                'domains' => ['awna.af', 'awna.org'],
+                'afghan_focused' => true,
+                'feeds' => [
+                    'https://awna.af/feed/',
+                ],
+            ],
         ],
         'Global broadcasters' => [
-            ['name' => 'BBC', 'domains' => ['bbc.com', 'bbc.co.uk']],
+            [
+                'name' => 'BBC',
+                'domains' => ['bbc.com', 'bbc.co.uk'],
+                'afghan_focused' => false,
+                'feeds' => [
+                    'https://feeds.bbci.co.uk/news/world/asia/rss.xml',
+                    'https://feeds.bbci.co.uk/persian/rss.xml',
+                ],
+            ],
         ],
         'International bodies' => [
-            ['name' => 'UN Women', 'domains' => ['unwomen.org']],
-            ['name' => 'OCHA', 'domains' => ['unocha.org']],
-            ['name' => 'UNAMA', 'domains' => ['unama.unmissions.org']],
-            ['name' => 'Amnesty International', 'domains' => ['amnesty.org']],
-            ['name' => 'Human Rights Watch', 'domains' => ['hrw.org']],
+            [
+                'name' => 'UN Women',
+                'domains' => ['unwomen.org'],
+                'afghan_focused' => false,
+                'feeds' => [
+                    'https://www.unwomen.org/en/rss-feeds/news',
+                ],
+            ],
+            [
+                'name' => 'OCHA',
+                'domains' => ['unocha.org'],
+                'afghan_focused' => false,
+                'feeds' => [
+                    'https://www.unocha.org/rss.xml',
+                ],
+            ],
+            [
+                'name' => 'UNAMA',
+                'domains' => ['unama.unmissions.org'],
+                'afghan_focused' => true,
+                'feeds' => [
+                    'https://news.google.com/rss/search?q=site:unama.unmissions.org+when:1d&hl=en&gl=US&ceid=US:en',
+                ],
+            ],
+            [
+                'name' => 'Amnesty International',
+                'domains' => ['amnesty.org'],
+                'afghan_focused' => false,
+                'feeds' => [
+                    'https://www.amnesty.org/en/feed/',
+                ],
+            ],
+            [
+                'name' => 'Human Rights Watch',
+                'domains' => ['hrw.org'],
+                'afghan_focused' => false,
+                'feeds' => [
+                    'https://www.hrw.org/rss/news',
+                ],
+            ],
         ],
     ],
 

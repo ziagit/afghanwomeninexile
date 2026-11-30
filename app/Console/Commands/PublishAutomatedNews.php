@@ -21,7 +21,7 @@ class PublishAutomatedNews extends Command
     public function handle(GeminiNewsEditor $editor, AutomatedNewsPublisher $publisher): int
     {
         if (! GeminiNewsEditor::isConfigured()) {
-            $this->error('Gemini API is not configured. Set GOOGLE_GEMINI_API_KEY in .env first.');
+            $this->error('AI news editor is not configured. Set GOOGLE_GEMINI_API_KEY or AI_GATEWAY_KEY in .env first.');
 
             return self::FAILURE;
         }

@@ -53,6 +53,7 @@ class GeminiNewsEditorTest extends TestCase
                     ],
                 ],
             ]),
+            '*' => Http::response('', 404),
         ]);
 
         $draft = app(GeminiNewsEditor::class)->draftTopStory(['Older Published Headline']);
@@ -122,9 +123,84 @@ class GeminiNewsEditorTest extends TestCase
                     ],
                 ],
             ]),
+            '*' => Http::response('', 404),
         ]);
 
         $this->assertNull(app(GeminiNewsEditor::class)->draftTopStory());
+    }
+
+    public function test_falls_back_to_ai_gateway_with_verified_rss_feeds_when_gemini_free_tier_is_unavailable(): void
+    {
+        config([
+            'services.gemini.key' => 'restricted-gemini-key',
+            'services.ai_gateway.url' => 'https://gateway.test',
+            'services.ai_gateway.key' => 'gateway-key',
+            'services.ai_gateway.model' => 'free-model',
+        ]);
+
+        $recentPubDate = now('UTC')->subHours(3)->toRfc2822String();
+        $oldPubDate = now('UTC')->subDays(3)->toRfc2822String();
+
+        $amuFeed = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+    <item>
+        <title>Afghan women activists call for renewed protection of girls education</title>
+        <link>https://amu.tv/2026/afghan-women-education-appeal</link>
+        <pubDate>{$recentPubDate}</pubDate>
+        <description>Rights advocates urged international support for Afghan women and girls barred from secondary schools.</description>
+    </item>
+    <item>
+        <title>Old article about Afghan women from three days ago</title>
+        <link>https://amu.tv/2026/old-story</link>
+        <pubDate>{$oldPubDate}</pubDate>
+        <description>Older story outside 24 hours.</description>
+    </item>
+</channel></rss>
+XML;
+
+        $draftJson = json_encode([
+            'found' => true,
+            'title' => 'Afghan Women Activists Renew Urgent Call for Girls Education',
+            'title_fa' => 'فعالان زن افغان خواستار حمایت فوری از آموزش دختران شدند',
+            'body' => "## Summary of the Event\n\nAccording to Amu TV, Afghan women activists urged international leaders to protect girls' access to education.\n\n## Impact on the Community\n\nContinued restrictions deepen the crisis facing millions of Afghan girls.",
+            'body_fa' => "## خلاصه رویداد\n\nبه گزارش تلویزیون آمو، فعالان زن افغان خواستار حمایت از آموزش دختران شدند.",
+            'sources' => [
+                ['title' => 'Amu TV — Afghan women activists call for renewed protection', 'url' => 'https://amu.tv/2026/afghan-women-education-appeal'],
+            ],
+            'hashtags' => ['#AfghanWomen', '#LetAfghanGirlsLearn', '#MAWIE'],
+        ], JSON_UNESCAPED_UNICODE);
+
+        Http::fake([
+            'https://amu.tv/feed/' => Http::response($amuFeed, 200),
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'error' => ['message' => 'The Gemini API free tier is not available for this project.'],
+            ], 403),
+            'gateway.test/v1/chat/completions' => Http::response([
+                'choices' => [
+                    ['message' => ['content' => $draftJson]],
+                ],
+            ], 200),
+            '*' => Http::response('', 404),
+        ]);
+
+        $draft = app(GeminiNewsEditor::class)->draftTopStory();
+
+        $this->assertNotNull($draft);
+        $this->assertSame('Afghan Women Activists Renew Urgent Call for Girls Education', $draft['title']);
+        $this->assertSame('https://amu.tv/2026/afghan-women-education-appeal', $draft['sources'][0]['url']);
+        $this->assertSame('#AfghanWomen #LetAfghanGirlsLearn #MAWIE', $draft['hashtags']);
+
+        Http::assertSent(function (Request $request): bool {
+            if ($request->url() !== 'https://gateway.test/v1/chat/completions') {
+                return false;
+            }
+
+            $userMessage = (string) ($request['messages'][1]['content'] ?? '');
+
+            return str_contains($userMessage, 'https://amu.tv/2026/afghan-women-education-appeal')
+                && ! str_contains($userMessage, 'old-story');
+        });
     }
 
     public function test_draft_top_story_returns_null_when_no_verified_story_found(): void
@@ -137,6 +213,7 @@ class GeminiNewsEditorTest extends TestCase
                     ['content' => ['parts' => [['text' => '{"found": false}']]]],
                 ],
             ]),
+            '*' => Http::response('', 404),
         ]);
 
         $this->assertNull(app(GeminiNewsEditor::class)->draftTopStory());

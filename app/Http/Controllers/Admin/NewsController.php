@@ -94,7 +94,7 @@ class NewsController extends Controller
     {
         if (! GeminiNewsEditor::isConfigured()) {
             return redirect()->route('admin.news.index')
-                ->with('upload_error', 'Gemini API is not configured. Set GOOGLE_GEMINI_API_KEY in .env first.');
+                ->with('upload_error', 'AI news editor is not configured. Set GOOGLE_GEMINI_API_KEY or AI_GATEWAY_KEY in .env first.');
         }
 
         try {

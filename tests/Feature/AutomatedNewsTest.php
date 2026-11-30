@@ -32,6 +32,7 @@ class AutomatedNewsTest extends TestCase
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::response($this->fakeGeminiResponse()),
             'graph.facebook.com/*' => Http::response(['id' => '111_555']),
+            '*' => Http::response('', 404),
         ]);
 
         $this->artisan('news:publish-automated')
@@ -92,6 +93,7 @@ class AutomatedNewsTest extends TestCase
     {
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::response($this->fakeGeminiResponse()),
+            '*' => Http::response('', 404),
         ]);
 
         $this->artisan('news:publish-automated --dry-run')
@@ -115,6 +117,7 @@ class AutomatedNewsTest extends TestCase
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::response($this->fakeGeminiResponse()),
             'graph.facebook.com/*' => Http::response(['id' => '111_777']),
+            '*' => Http::response('', 404),
         ]);
 
         $this->artisan('news:publish-automated')
@@ -139,6 +142,7 @@ class AutomatedNewsTest extends TestCase
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::response($this->fakeGeminiResponse()),
             'graph.facebook.com/*' => Http::response(['id' => '111_888']),
+            '*' => Http::response('', 404),
         ]);
 
         $this->post(route('admin.news.generate'))

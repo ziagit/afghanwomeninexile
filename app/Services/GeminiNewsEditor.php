@@ -3,15 +3,29 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use stdClass;
+use Throwable;
 
-// Researches verified news from the past 24 hours with Gemini + Google Search grounding
+// Researches verified news from the past 24 hours across the 11 approved sources
+// using Gemini API (with automatic fallback to the free AiGateway + official RSS feeds)
 // and drafts a bilingual (English + Dari) article for afghanwomeninexile.org.
 class GeminiNewsEditor
 {
+    public function __construct(
+        private readonly VerifiedNewsFeed $feeds,
+        private readonly AiGateway $gateway,
+    ) {
+    }
+
     public static function isConfigured(): bool
+    {
+        return self::hasGeminiKey() || AiGateway::isConfigured();
+    }
+
+    public static function hasGeminiKey(): bool
     {
         return filled(config('services.gemini.key'));
     }
@@ -33,50 +47,46 @@ class GeminiNewsEditor
     public function draftTopStory(array $recentTitles = []): ?array
     {
         if (! self::isConfigured()) {
-            throw new RuntimeException('Gemini API is not configured: set GOOGLE_GEMINI_API_KEY in .env.');
+            throw new RuntimeException('AI news editor is not configured: set GOOGLE_GEMINI_API_KEY or AI_GATEWAY_KEY in .env.');
         }
 
-        $model = (string) config('services.gemini.model', 'gemini-2.5-flash');
-        $baseUrl = rtrim((string) config('services.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
-        $endpoint = $baseUrl . '/models/' . rawurlencode($model) . ':generateContent';
+        $feedArticles = $this->feeds->collectPast24Hours();
+        $systemPrompt = $this->systemPrompt($feedArticles !== []);
+        $userPrompt = $this->userPrompt($recentTitles, $feedArticles);
 
-        $response = Http::withHeaders([
-            'x-goog-api-key' => (string) config('services.gemini.key'),
-        ])
-            ->acceptJson()
-            ->timeout(120)
-            ->post($endpoint, [
-                'system_instruction' => [
-                    'parts' => [
-                        ['text' => $this->systemPrompt()],
-                    ],
-                ],
-                'contents' => [
-                    [
-                        'role' => 'user',
-                        'parts' => [
-                            ['text' => $this->userPrompt($recentTitles)],
-                        ],
-                    ],
-                ],
-                'tools' => [
-                    ['google_search' => new stdClass()],
-                ],
-                'generationConfig' => [
-                    'temperature' => 0.4,
-                ],
-            ]);
+        $rawText = '';
+        $geminiPayload = [];
+        $geminiError = null;
 
-        if ($response->failed()) {
-            $message = $response->json('error.message') ?? ('Gemini API returned HTTP ' . $response->status() . '.');
-            throw new RuntimeException((string) $message);
+        if (self::hasGeminiKey()) {
+            try {
+                [$rawText, $geminiPayload] = $this->callGemini($systemPrompt, $userPrompt, useSearch: $feedArticles === []);
+            } catch (Throwable $exception) {
+                $geminiError = $exception;
+
+                if (! AiGateway::isConfigured()) {
+                    throw $exception;
+                }
+
+                Log::info('Gemini API unavailable; falling back to AiGateway with verified RSS feeds', [
+                    'error' => $exception->getMessage(),
+                ]);
+            }
         }
-
-        $payload = $response->json();
-        $rawText = $this->extractText(is_array($payload) ? $payload : []);
 
         if ($rawText === '') {
-            throw new RuntimeException('Gemini API returned an empty response.');
+            if ($feedArticles === []) {
+                if ($geminiError !== null) {
+                    throw $geminiError;
+                }
+
+                return null;
+            }
+
+            $rawText = $this->gateway->chat([
+                ['role' => 'system', 'content' => $systemPrompt],
+                ['role' => 'user', 'content' => $userPrompt],
+            ]);
         }
 
         $decoded = $this->decodeJson($rawText);
@@ -89,12 +99,12 @@ class GeminiNewsEditor
         $body = $this->cleanBody((string) ($decoded['body'] ?? ''));
 
         if ($title === '' || $body === '') {
-            throw new RuntimeException('Gemini API response was missing a valid headline or article body.');
+            throw new RuntimeException('AI news editor response was missing a valid headline or article body.');
         }
 
         $titleFa = $this->cleanInline((string) ($decoded['title_fa'] ?? ''));
         $bodyFa = $this->cleanBody((string) ($decoded['body_fa'] ?? ''));
-        $sources = $this->mergeSources($decoded['sources'] ?? [], is_array($payload) ? $payload : []);
+        $sources = $this->mergeSources($decoded['sources'] ?? [], $geminiPayload, $feedArticles);
 
         if ($sources === []) {
             return null;
@@ -112,16 +122,76 @@ class GeminiNewsEditor
         ];
     }
 
-    private function systemPrompt(): string
+    /** @return array{0: string, 1: array<string, mixed>} */
+    private function callGemini(string $systemPrompt, string $userPrompt, bool $useSearch): array
     {
+        $model = (string) config('services.gemini.model', 'gemini-2.5-flash');
+        $baseUrl = rtrim((string) config('services.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
+        $endpoint = $baseUrl . '/models/' . rawurlencode($model) . ':generateContent';
+
+        $body = [
+            'system_instruction' => [
+                'parts' => [
+                    ['text' => $systemPrompt],
+                ],
+            ],
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => [
+                        ['text' => $userPrompt],
+                    ],
+                ],
+            ],
+            'generationConfig' => [
+                'temperature' => 0.4,
+            ],
+        ];
+
+        if ($useSearch) {
+            $body['tools'] = [
+                ['google_search' => new stdClass()],
+            ];
+        }
+
+        $response = Http::withHeaders([
+            'x-goog-api-key' => (string) config('services.gemini.key'),
+        ])
+            ->acceptJson()
+            ->timeout(120)
+            ->post($endpoint, $body);
+
+        if ($response->failed()) {
+            $message = $response->json('error.message') ?? ('Gemini API returned HTTP ' . $response->status() . '.');
+            throw new RuntimeException((string) $message);
+        }
+
+        $payload = $response->json();
+        $payload = is_array($payload) ? $payload : [];
+        $rawText = $this->extractText($payload);
+
+        if ($rawText === '') {
+            throw new RuntimeException('Gemini API returned an empty response.');
+        }
+
+        return [$rawText, $payload];
+    }
+
+    private function systemPrompt(bool $hasVerifiedFeedItems): string
+    {
+        $sourceInstruction = $hasVerifiedFeedItems
+            ? 'You are provided with verified articles published in the past 24 hours pulled directly from our exclusive list of approved sources. Base your article strictly on the verified feed items provided below — select the single most significant story about the rights, safety, and situation of Afghan women globally, and cite ONLY the exact URLs from the provided articles.'
+            : 'Use Google Search to research ONLY the following exclusive list of verified sources for the most significant, verified news from the past 24 hours regarding the rights, safety, and situation of Afghan women globally (inside Afghanistan and in exile):';
+
         return implode("\n", [
             'You are the automated news editor for afghanwomeninexile.org — the Movement of Afghan Women in Exile (MAWIE), whose official Dari name is «جنبش زنان افغان در تبعید».',
-            'Use Google Search to research ONLY the following exclusive list of verified sources for the most significant, verified news from the past 24 hours regarding the rights, safety, and situation of Afghan women globally (inside Afghanistan and in exile):',
+            $sourceInstruction,
             ...$this->formattedApprovedSources(),
             'STRICT SOURCE POLICY: You MUST pull and cite EXCLUSIVELY from the approved sources and domains listed above. Do NOT use, reference, or link to any other news outlet, blog, social post, or domain.',
             'Never invent or fabricate events, quotes, statistics, or URLs. Only report facts confirmed by one or more of the approved sources published within the past 24 hours.',
             'Write in a compelling, empathetic, dignified, and journalistic tone suitable for afghanwomeninexile.org.',
             'Structure the article body with clear section headings using `## Heading` on its own line separated by blank lines (for example: `## Summary of the Event`, `## Impact on the Community`, `## International Response and Outlook`), and reference the approved sources by name within the reporting.',
+            'Do NOT include a raw URL list, `Sources:` section, or `#hashtags` inside `body` or `body_fa` — put source links only in the JSON `sources` array and hashtags only in `hashtags`.',
             'Do not use markdown bold (**), italics (*), or bullet symbols inside paragraphs — write clean, readable prose separated by blank lines.',
             'Provide a faithful, natural Dari translation in `title_fa` and `body_fa` using the same `## Heading` structure and always referring to MAWIE as «جنبش زنان افغان در تبعید» when mentioned.',
             'Return ONLY a single valid JSON object (no commentary before or after it) with these exact keys:',
@@ -138,16 +208,35 @@ class GeminiNewsEditor
         ]);
     }
 
-    /** @param array<int, string> $recentTitles */
-    private function userPrompt(array $recentTitles): string
+    /**
+     * @param  array<int, string>  $recentTitles
+     * @param  array<int, array{source: string, title: string, url: string, summary: string, published_at: string, score: int}>  $feedArticles
+     */
+    private function userPrompt(array $recentTitles, array $feedArticles = []): string
     {
         $now = now('UTC')->format('Y-m-d H:i \U\T\C');
         $domains = implode(', ', $this->approvedDomains());
         $lines = [
             "Current date and time: {$now}.",
-            "Search exclusively across these approved source domains ({$domains}) for the most significant, verified news published in the past 24 hours regarding the rights, safety, education, humanitarian conditions, asylum/exile status, or advocacy of Afghan women globally.",
-            'Select the single most important verified story from the approved sources and draft the complete bilingual blog post in the required JSON format, including direct URLs from the approved sources.',
         ];
+
+        if ($feedArticles !== []) {
+            $lines[] = 'Below are verified articles published in the past 24 hours from our approved sources. Choose the single most significant story about Afghan women\'s rights, safety, education, humanitarian conditions, or exile, and draft the complete bilingual blog post in the required JSON format using ONLY facts and URLs from these verified articles:';
+            $lines[] = '';
+            foreach ($feedArticles as $index => $article) {
+                $num = $index + 1;
+                $lines[] = "[{$num}] Source: {$article['source']} | Published: {$article['published_at']}";
+                $lines[] = "Title: {$article['title']}";
+                $lines[] = "URL: {$article['url']}";
+                if ($article['summary'] !== '') {
+                    $lines[] = "Summary: {$article['summary']}";
+                }
+                $lines[] = '';
+            }
+        } else {
+            $lines[] = "Search exclusively across these approved source domains ({$domains}) for the most significant, verified news published in the past 24 hours regarding the rights, safety, education, humanitarian conditions, asylum/exile status, or advocacy of Afghan women globally.";
+            $lines[] = 'Select the single most important verified story from the approved sources and draft the complete bilingual blog post in the required JSON format, including direct URLs from the approved sources.';
+        }
 
         $recentTitles = array_values(array_filter(array_map('trim', $recentTitles)));
         if ($recentTitles !== []) {
@@ -213,6 +302,11 @@ class GeminiNewsEditor
     {
         $body = str_replace(["\r\n", "\r"], "\n", trim($body));
         $body = str_replace(['**', '__'], '', $body);
+        // Strip a trailing raw Sources/URLs block if the model appended one despite instructions.
+        $body = preg_replace('/\n+(?:#{1,4}\s*)?(?:Credible\s+)?Sources\s*:?\s*\n(?:\s*[-*•]\s*.*\n?)+$/iu', '', $body) ?? $body;
+        // Ensure blank lines around markdown section headings so News::contentBlocks() always parses them cleanly.
+        $body = preg_replace('/([^\n])\n(#{1,4}\s+)/u', "$1\n\n$2", $body) ?? $body;
+        $body = preg_replace('/(^#{1,4}\s+[^\n]+)\n([^\n#])/mu', "$1\n\n$2", $body) ?? $body;
         $body = preg_replace("/\n{3,}/", "\n\n", $body) ?? $body;
 
         return trim($body);
@@ -220,17 +314,22 @@ class GeminiNewsEditor
 
     /**
      * Combine sources cited in the JSON with Google Search grounding chunks,
-     * keeping ONLY entries that belong to the approved source allowlist.
+     * keeping ONLY entries that belong to the approved source allowlist or verified feed items.
      *
      * @param  array<string, mixed>  $payload
+     * @param  array<int, array{source: string, title: string, url: string, summary: string, published_at: string, score: int}>  $feedArticles
      * @return array<int, array{title: string, url: string}>
      */
-    private function mergeSources(mixed $jsonSources, array $payload): array
+    private function mergeSources(mixed $jsonSources, array $payload, array $feedArticles = []): array
     {
         $merged = [];
         $seen = [];
+        $verifiedFeedUrls = [];
+        foreach ($feedArticles as $article) {
+            $verifiedFeedUrls[strtolower(rtrim($article['url'], '/'))] = true;
+        }
 
-        $add = function (string $title, string $url, bool $allowGroundingRedirect = false) use (&$merged, &$seen): void {
+        $add = function (string $title, string $url, bool $allowGroundingRedirect = false) use (&$merged, &$seen, $verifiedFeedUrls): void {
             $url = trim($url);
             $title = trim($title);
 
@@ -238,11 +337,13 @@ class GeminiNewsEditor
                 return;
             }
 
-            if (! $this->isApprovedSource($url, $title, $allowGroundingRedirect)) {
+            $key = strtolower(rtrim($url, '/'));
+            $isVerifiedFeedUrl = isset($verifiedFeedUrls[$key]);
+
+            if (! $isVerifiedFeedUrl && ! $this->isApprovedSource($url, $title, $allowGroundingRedirect)) {
                 return;
             }
 
-            $key = strtolower(rtrim($url, '/'));
             if (isset($seen[$key])) {
                 return;
             }

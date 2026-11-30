@@ -67,9 +67,10 @@ class AutomatedNewsTest extends TestCase
 
             $message = (string) $request['message'];
 
-            return $request['link'] === route('media.show', $news)
-                && str_contains($message, $news->title)
-                && str_contains($message, 'United Nations human rights experts issued an urgent statement')
+            return $request['link'] === route('fa.media.show', $news)
+                && str_contains($message, (string) $news->title_fa)
+                && str_contains($message, 'کارشناسان حقوق بشر سازمان ملل با نشر بیانیه‌ای')
+                && ! str_contains($message, $news->title)
                 && str_contains($message, '#AfghanWomen #HumanRights #MAWIE')
                 && ! str_contains($message, '##');
         });

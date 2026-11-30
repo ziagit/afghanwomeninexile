@@ -226,7 +226,8 @@ XML;
             'title' => 'Headline',
             'title_fa' => 'عنوان دری',
             'body' => "## Summary\n\nFirst paragraph.\n\n## Impact\n\nSecond paragraph.",
-            'hashtags' => '#AfghanWomen #MAWIE',
+            'body_fa' => "## خلاصه\n\nپاراگراف اول دری.\n\n## پیامد\n\nپاراگراف دوم دری.",
+            'hashtags' => '#زنان_افغان #حقوق_بشر',
             'sources' => [
                 ['title' => 'BBC', 'url' => 'https://www.bbc.com/news'],
                 ['title' => 'Unsafe', 'url' => 'javascript:alert(1)'],
@@ -242,21 +243,23 @@ XML;
 
         $this->assertSame(['First paragraph.', 'Second paragraph.'], $news->paragraphs());
         $this->assertSame([['title' => 'BBC', 'url' => 'https://www.bbc.com/news']], $news->credibleSources());
-        $this->assertSame(['#AfghanWomen', '#MAWIE'], $news->hashtagList());
+        $this->assertSame(['#زنان_افغان', '#حقوق_بشر'], $news->hashtagList());
 
         $job = new ShareToFacebook($news);
         $method = new \ReflectionMethod($job, 'message');
         $message = $method->invoke($job);
 
-        $this->assertSame("Headline\n\nFirst paragraph.\n\nSecond paragraph.\n\nعنوان دری\n\n#AfghanWomen #MAWIE", $message);
+        // When Dari exists, Facebook receives ONLY the Dari headline, Dari excerpt, and hashtags.
+        $this->assertSame("عنوان دری\n\nپاراگراف اول دری.\n\nپاراگراف دوم دری.\n\n#زنان_افغان #حقوق_بشر", $message);
+        $this->assertStringNotContainsString('Headline', $message);
+        $this->assertStringNotContainsString('First paragraph', $message);
 
-        // Plain news without hashtags keeps exact legacy format.
-        $plain = new News([
+        // English-only post (no Dari entered) still falls back to English cleanly.
+        $englishOnly = new News([
             'title' => 'New office opened',
-            'title_fa' => 'دفتر تازه',
             'body' => "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.",
         ]);
-        $plainMessage = $method->invoke(new ShareToFacebook($plain));
-        $this->assertSame("New office opened\n\nFirst paragraph.\n\nSecond paragraph.\n\nدفتر تازه", $plainMessage);
+        $englishMessage = $method->invoke(new ShareToFacebook($englishOnly));
+        $this->assertSame("New office opened\n\nFirst paragraph.\n\nSecond paragraph.", $englishMessage);
     }
 }

@@ -41,30 +41,48 @@ class ShareToFacebook implements ShouldQueue
         $this->item->forceFill(['facebook_error' => Str::limit($exception->getMessage(), 500)])->save();
     }
 
-    // English title and opening text, then the Dari title and hashtags when entered.
+    // Always shares the Dari version when available (falling back to English only if Dari is empty).
     private function message(): string
     {
         $item = $this->item;
+        $hasDari = filled($item->title_fa) || filled($item->body_fa);
+
+        $title = $hasDari
+            ? (filled($item->title_fa) ? $item->title_fa : null)
+            : $item->title;
+
+        $bodySource = $hasDari
+            ? (string) ($item->body_fa ?? '')
+            : (string) ($item->body ?? '');
+
         $paragraphs = $item instanceof News
             ? array_values(array_map(
                 static fn (array $block): string => $block['text'],
                 array_filter(
-                    $item->contentBlocks((string) $item->body),
+                    $item->contentBlocks($bodySource),
                     static fn (array $block): bool => $block['type'] === 'paragraph',
                 ),
             ))
-            : array_values(array_filter(array_map('trim', preg_split("/\R{2,}/", trim((string) $item->body)) ?: [])));
+            : array_values(array_filter(array_map('trim', preg_split("/\R{2,}/", trim($bodySource)) ?: [])));
 
         $excerpt = Str::limit(implode("\n\n", array_slice($paragraphs, 0, 2)), 600);
         $hashtags = $item instanceof News ? implode(' ', $item->hashtagList()) : '';
 
-        return collect([$item->title, $excerpt, $item->title_fa, $hashtags])->filter()->implode("\n\n");
+        return collect([$title, $excerpt, $hashtags])->filter()->implode("\n\n");
     }
 
     private function link(): string
     {
-        return $this->item instanceof Activity
-            ? route('activities.show', $this->item->id)
+        $hasDari = filled($this->item->title_fa) || filled($this->item->body_fa);
+
+        if ($this->item instanceof Activity) {
+            return $hasDari
+                ? route('fa.activities.show', $this->item->id)
+                : route('activities.show', $this->item->id);
+        }
+
+        return $hasDari
+            ? route('fa.media.show', $this->item)
             : route('media.show', $this->item);
     }
 }

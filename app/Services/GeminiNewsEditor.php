@@ -218,16 +218,17 @@ class GeminiNewsEditor
             'Structure the article body with clear section headings using `## Heading` on its own line separated by blank lines (for example: `## Summary of the Event`, `## Impact on the Community`, `## International Response and Outlook`), and reference the approved sources by name within the reporting.',
             'Do NOT include a raw URL list, `Sources:` section, or `#hashtags` inside `body` or `body_fa` — put source links only in the JSON `sources` array and hashtags only in `hashtags`.',
             'Do not use markdown bold (**), italics (*), or bullet symbols inside paragraphs — write clean, readable prose separated by blank lines.',
-            'Provide a faithful, natural Dari translation in `title_fa` and `body_fa` using the same `## Heading` structure and always referring to MAWIE as «جنبش زنان افغان در تبعید» when mentioned.',
+            'Provide a complete, faithful, natural Dari translation in `title_fa` and `body_fa` (BOTH are required, because Facebook posts are published exclusively in Dari) using the same `## Heading` structure and always referring to MAWIE as «جنبش زنان افغان در تبعید» when mentioned.',
+            'Provide relevant Dari hashtags in `hashtags` using underscores for multi-word tags (for example: `#زنان_افغان`, `#افغانستان`, `#حقوق_بشر`, `#حقوق_زنان`, `#جنبش_زنان_افغان_در_تبعید`).',
             'Return ONLY a single valid JSON object (no commentary before or after it) with these exact keys:',
             '{',
             '  "found": true,',
             '  "title": "Compelling headline in English (max 160 characters)",',
-            '  "title_fa": "Natural Dari headline",',
+            '  "title_fa": "Natural Dari headline (required)",',
             '  "body": "Full English blog post with ## Headings and blank lines between paragraphs",',
-            '  "body_fa": "Full Dari translation with ## Headings and blank lines between paragraphs",',
+            '  "body_fa": "Full Dari translation with ## Headings and blank lines between paragraphs (required)",',
             '  "sources": [{"title": "Approved Source Name — Article Title", "url": "https://..."}],',
-            '  "hashtags": ["#AfghanWomen", "#Afghanistan", "#HumanRights", "#AfghanWomenInExile", "#MAWIE"]',
+            '  "hashtags": ["#زنان_افغان", "#افغانستان", "#حقوق_بشر", "#حقوق_زنان", "#جنبش_زنان_افغان_در_تبعید"]',
             '}',
             'If none of the approved sources published a verified news story about Afghan women within the past 24 hours, return {"found": false}.',
         ]);
@@ -529,7 +530,7 @@ class GeminiNewsEditor
         }
 
         if ($tags === []) {
-            $tags = ['#AfghanWomen', '#Afghanistan', '#HumanRights', '#AfghanWomenInExile', '#MAWIE'];
+            $tags = ['#زنان_افغان', '#افغانستان', '#حقوق_بشر', '#حقوق_زنان', '#جنبش_زنان_افغان_در_تبعید'];
         }
 
         return implode(' ', array_slice($tags, 0, 8));

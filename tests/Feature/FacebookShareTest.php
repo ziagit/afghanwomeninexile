@@ -36,6 +36,7 @@ class FacebookShareTest extends TestCase
             'title' => 'New office opened',
             'title_fa' => 'دفتر تازه',
             'body' => "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.",
+            'body_fa' => "پاراگراف اول.\n\nپاراگراف دوم.\n\nپاراگراف سوم.",
             'published_at' => '2026-11-25',
             'share_facebook' => '1',
         ])->assertRedirect(route('admin.news.index'))
@@ -46,8 +47,8 @@ class FacebookShareTest extends TestCase
 
         Http::assertSent(function (Request $request) use ($news) {
             return $request->url() === 'https://graph.facebook.com/v27.0/111/feed'
-                && $request['link'] === route('media.show', $news)
-                && $request['message'] === "New office opened\n\nFirst paragraph.\n\nSecond paragraph.\n\nدفتر تازه"
+                && $request['link'] === route('fa.media.show', $news)
+                && $request['message'] === "دفتر تازه\n\nپاراگراف اول.\n\nپاراگراف دوم."
                 && $request['access_token'] === 'page-token';
         });
 

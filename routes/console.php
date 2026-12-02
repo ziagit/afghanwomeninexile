@@ -12,5 +12,6 @@ Artisan::command('inspire', function () {
 Schedule::command('news:publish-automated')
     ->dailyAt((string) config('services.gemini.schedule_time', '09:00'))
     ->withoutOverlapping()
+    ->appendOutputTo(storage_path('logs/news-automation.log'))
     ->when(static fn (): bool => GeminiNewsEditor::isConfigured());
 

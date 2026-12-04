@@ -2,14 +2,30 @@
 
 @section('content')
 @php($title = $newsItem->translated('title'))
+@push('head')
+<script type="application/ld+json">{!! json_encode(array_filter([
+    '@context' => 'https://schema.org',
+    '@type' => 'NewsArticle',
+    'headline' => \Illuminate\Support\Str::limit($title, 110, ''),
+    'description' => $newsItem->metaDescription(),
+    'image' => $newsItem->displayImage() ? [asset('storage/'.$newsItem->displayImage())] : null,
+    'datePublished' => ($newsItem->created_at ?? $newsItem->published_at)->toIso8601String(),
+    'dateModified' => ($newsItem->updated_at ?? $newsItem->published_at)->toIso8601String(),
+    'inLanguage' => app()->getLocale() === 'fa' ? 'fa-AF' : 'en',
+    'mainEntityOfPage' => url()->current(),
+    'author' => ['@type' => 'Organization', 'name' => 'Movement of Afghan Women in Exile', 'url' => url('/')],
+    'publisher' => ['@type' => 'Organization', 'name' => 'Movement of Afghan Women in Exile', 'url' => url('/'), 'logo' => ['@type' => 'ImageObject', 'url' => asset('logo.png')]],
+    'isBasedOn' => array_column($newsItem->credibleSources(), 'url') ?: null,
+]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) !!}</script>
+@endpush
 <x-page-hero :eyebrow="__('News')" :title="$title" :description="$newsItem->published_at->translatedFormat('j F Y')" />
 
 <section class="tight activity-page">
     <div class="wrap">
         <div class="archive-entry archive-entry--detail activity-detail">
             <div class="activity-detail__media">
-                @if($newsItem->image)
-                    <img class="activity-detail__image" src="{{ asset('storage/'.$newsItem->image) }}" alt="{{ $title }}" loading="lazy">
+                @if($newsItem->displayImage())
+                    <img @class(['activity-detail__image', 'news-banner-image' => $newsItem->hasBanner()]) src="{{ asset('storage/'.$newsItem->displayImage()) }}" alt="{{ $title }}" fetchpriority="high">
                 @else
                     <x-media-placeholder class="activity-detail__placeholder" :label="__('Photo coming soon')" />
                 @endif

@@ -6,7 +6,7 @@
         <h2>News</h2>
         <div class="section-head__actions">
             @if (\App\Services\GeminiNewsEditor::isConfigured())
-                <form action="{{ route('admin.news.generate') }}" method="post" onsubmit="return confirm('Research today\'s top Afghan women\'s rights news with Gemini, publish it, and share to Facebook?');">
+                <form action="{{ route('admin.news.generate') }}" method="post" onsubmit="return confirm('Research the top Afghan women\'s rights news now, fact-check it, publish it, and share to Facebook?');">
                     @csrf
                     <button type="submit" class="btn btn-outline">Generate AI news</button>
                 </form>

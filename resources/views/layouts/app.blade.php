@@ -1,5 +1,7 @@
 @php($pageTitle = $pageTitle ?? null)
 @php($metaDescription = $metaDescription ?? null)
+@php($ogImage = $ogImage ?? null)
+@php($ogType = $ogType ?? 'website')
 @php($isDari = app()->getLocale() === 'fa')
 <!DOCTYPE html>
 <html lang="{{ $isDari ? 'fa-AF' : 'en' }}" dir="{{ $isDari ? 'rtl' : 'ltr' }}">
@@ -13,6 +15,20 @@
     <meta name="description" content="{{ $metaDescription }}">
     @endisset
     <title>{{ $pageTitle ? $pageTitle.' · '.__('AFGHANWOMENINEXILE') : __('The Movement of Afghan women in Exile (AFGHANWOMENINEXILE)') }}</title>
+    <link rel="canonical" href="{{ url()->current() }}">
+    <meta property="og:site_name" content="{{ __('AFGHANWOMENINEXILE') }}">
+    <meta property="og:type" content="{{ $ogType }}">
+    <meta property="og:url" content="{{ url()->current() }}">
+    <meta property="og:title" content="{{ $pageTitle ?? __('The Movement of Afghan women in Exile (AFGHANWOMENINEXILE)') }}">
+    <meta property="og:locale" content="{{ $isDari ? 'fa_AF' : 'en_US' }}">
+    @isset($metaDescription)
+    <meta property="og:description" content="{{ $metaDescription }}">
+    @endisset
+    @if($ogImage)
+    <meta property="og:image" content="{{ $ogImage }}">
+    <meta name="twitter:card" content="summary_large_image">
+    @endif
+    @stack('head')
     <link rel="alternate" hreflang="en" href="{{ switch_locale_url('en') }}">
     <link rel="alternate" hreflang="fa-AF" href="{{ switch_locale_url('fa') }}">
     <link rel="alternate" hreflang="x-default" href="{{ switch_locale_url('en') }}">

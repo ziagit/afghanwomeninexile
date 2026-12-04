@@ -9,8 +9,9 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+// Runs hourly; the command itself only publishes when a configured post time is due.
 Schedule::command('news:publish-automated')
-    ->dailyAt((string) config('services.gemini.schedule_time', '09:00'))
+    ->hourly()
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/news-automation.log'))
     ->when(static fn (): bool => GeminiNewsEditor::isConfigured());

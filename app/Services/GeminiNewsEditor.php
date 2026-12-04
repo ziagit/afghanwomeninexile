@@ -10,13 +10,15 @@ use stdClass;
 use Throwable;
 
 // Researches verified news from the past 24 hours across the 11 approved sources
-// using Gemini API (with automatic fallback to the free AiGateway + official RSS feeds)
-// and drafts a bilingual (English + Dari) article for afghanwomeninexile.org.
+// using Gemini API (with automatic fallback to the free AiGateway + official RSS feeds),
+// drafts a bilingual (English + Dari) article for afghanwomeninexile.org, and runs a
+// separate strict fact-check of that draft against the source articles.
 class GeminiNewsEditor
 {
     public function __construct(
         private readonly VerifiedNewsFeed $feeds,
         private readonly AiGateway $gateway,
+        private readonly SourceArticleReader $reader,
     ) {
     }
 
@@ -35,71 +37,43 @@ class GeminiNewsEditor
      * Returns null when no verified story from the past 24 hours can be confirmed.
      *
      * @param  array<int, string>  $recentTitles  Recently published titles to avoid repeating.
+     * @param  array<int, string>  $excludedUrls  Source URLs already covered or recently rejected.
      * @return array{
+     *     provider: string,
      *     title: string,
      *     title_fa: string|null,
+     *     summary: string|null,
+     *     summary_fa: string|null,
      *     body: string,
      *     body_fa: string|null,
      *     hashtags: string,
-     *     sources: array<int, array{title: string, url: string}>
+     *     sources: array<int, array{title: string, url: string}>,
+     *     image_candidates: array<int, string>,
+     *     feed_evidence: array<string, string>
      * }|null
      */
-    public function draftTopStory(array $recentTitles = []): ?array
+    public function draftTopStory(array $recentTitles = [], array $excludedUrls = []): ?array
     {
         if (! self::isConfigured()) {
             throw new RuntimeException('AI news editor is not configured: set GOOGLE_GEMINI_API_KEY or AI_GATEWAY_KEY in .env.');
         }
 
-        $feedArticles = $this->feeds->collectPast24Hours();
+        $excluded = array_fill_keys(array_map(static fn (string $url): string => self::urlKey($url), $excludedUrls), true);
+        $feedArticles = array_values(array_filter(
+            $this->feeds->collectPast24Hours(),
+            static fn (array $article): bool => ! isset($excluded[self::urlKey($article['url'])]),
+        ));
+        $feedArticles = $this->withArticleText($feedArticles);
+
         $systemPrompt = $this->systemPrompt($feedArticles !== []);
-        $userPrompt = $this->userPrompt($recentTitles, $feedArticles);
+        $userPrompt = $this->userPrompt($recentTitles, $feedArticles, $excludedUrls);
 
-        $rawText = '';
-        $geminiPayload = [];
-        $geminiError = null;
-        $provider = 'Gemini';
-
-        if (self::hasGeminiKey()) {
-            foreach ($this->geminiModelsToTry() as $model) {
-                try {
-                    [$rawText, $geminiPayload] = $this->callGemini($model, $systemPrompt, $userPrompt, useSearch: $feedArticles === []);
-                    $provider = 'Gemini (' . $model . ')';
-                    $geminiError = null;
-                    break;
-                } catch (Throwable $exception) {
-                    $geminiError = $exception;
-
-                    Log::info('Gemini model unavailable; trying next fallback', [
-                        'model' => $model,
-                        'error' => $exception->getMessage(),
-                    ]);
-                }
-            }
-
-            if ($rawText === '' && $geminiError !== null && ! AiGateway::isConfigured()) {
-                throw $geminiError;
-            }
+        $generated = $this->generate($systemPrompt, $userPrompt, useSearch: $feedArticles === [], temperature: 0.6, allowGateway: $feedArticles !== []);
+        if ($generated === null) {
+            return null;
         }
 
-        if ($rawText === '') {
-            if ($feedArticles === []) {
-                if ($geminiError !== null) {
-                    throw $geminiError;
-                }
-
-                return null;
-            }
-
-            $provider = $geminiError !== null
-                ? 'AiGateway (fallback — Gemini failed: ' . Str::limit($geminiError->getMessage(), 120) . ')'
-                : 'AiGateway';
-
-            $rawText = $this->gateway->chat([
-                ['role' => 'system', 'content' => $systemPrompt],
-                ['role' => 'user', 'content' => $userPrompt],
-            ]);
-        }
-
+        [$rawText, $geminiPayload, $provider] = $generated;
         $decoded = $this->decodeJson($rawText);
 
         if (($decoded['found'] ?? true) === false) {
@@ -115,7 +89,9 @@ class GeminiNewsEditor
 
         $titleFa = $this->cleanInline((string) ($decoded['title_fa'] ?? ''));
         $bodyFa = $this->cleanBody((string) ($decoded['body_fa'] ?? ''));
-        $sources = $this->mergeSources($decoded['sources'] ?? [], $geminiPayload, $feedArticles);
+        $sources = $feedArticles !== []
+            ? $this->citedFeedSources($decoded, $feedArticles)
+            : $this->mergeSources($decoded['sources'] ?? [], $geminiPayload);
 
         if ($sources === []) {
             return null;
@@ -123,17 +99,205 @@ class GeminiNewsEditor
 
         $hashtags = $this->normalizeHashtags($decoded['hashtags'] ?? []);
         $imageCandidates = $this->matchingFeedImages($sources, $feedArticles);
+        $summary = $this->cleanInline((string) ($decoded['summary'] ?? ''));
+        $summaryFa = $this->cleanInline((string) ($decoded['summary_fa'] ?? ''));
 
         return [
             'provider' => $provider,
             'title' => Str::limit($title, 255, ''),
             'title_fa' => $titleFa !== '' ? Str::limit($titleFa, 255, '') : null,
+            'summary' => $summary !== '' ? Str::limit($summary, 300, '') : null,
+            'summary_fa' => $summaryFa !== '' ? Str::limit($summaryFa, 300, '') : null,
             'body' => $body,
             'body_fa' => $bodyFa !== '' ? $bodyFa : null,
             'hashtags' => $hashtags,
             'sources' => $sources,
             'image_candidates' => $imageCandidates,
+            'feed_evidence' => $this->matchingFeedEvidence($sources, $feedArticles),
         ];
+    }
+
+    /**
+     * Independent second pass that checks every claim in the draft against the source material.
+     * Fails closed: any unsupported claim, unreadable verdict, or AI error means the story is rejected.
+     *
+     * @param  array{title: string, title_fa: string|null, summary: string|null, body: string, body_fa: string|null}  $draft
+     * @param  array<int, array{url: string, title: string, text: string}>  $evidence
+     * @return array{approved: bool, confidence: int, issues: array<int, string>, provider: string}
+     */
+    public function factCheck(array $draft, array $evidence): array
+    {
+        $rejected = static fn (string $issue, string $provider = 'none'): array => [
+            'approved' => false,
+            'confidence' => 0,
+            'issues' => [$issue],
+            'provider' => $provider,
+        ];
+
+        if ($evidence === []) {
+            return $rejected('No readable source material was available to verify the story against.');
+        }
+
+        $sourceBlocks = [];
+        foreach ($evidence as $index => $item) {
+            $sourceBlocks[] = '[Source ' . ($index + 1) . '] ' . $item['title'] . "\nURL: " . $item['url'] . "\n" . $item['text'];
+        }
+
+        $userPrompt = implode("\n\n", [
+            'Current date: ' . now('UTC')->format('Y-m-d') . '.',
+            "SOURCE MATERIAL:\n\n" . implode("\n\n---\n\n", $sourceBlocks),
+            "DRAFT TO CHECK:\n\nEnglish headline: {$draft['title']}\nEnglish summary: " . ($draft['summary'] ?? '') . "\n\nEnglish body:\n{$draft['body']}\n\nDari headline: " . ($draft['title_fa'] ?? '') . "\n\nDari body:\n" . ($draft['body_fa'] ?? ''),
+        ]);
+
+        try {
+            $generated = $this->generate($this->factCheckPrompt(), $userPrompt, useSearch: false, temperature: 0.0, allowGateway: true);
+        } catch (Throwable $exception) {
+            return $rejected('Fact-check could not run: ' . Str::limit($exception->getMessage(), 200));
+        }
+
+        if ($generated === null) {
+            return $rejected('Fact-check returned no answer.');
+        }
+
+        [$rawText, , $provider] = $generated;
+
+        try {
+            $verdict = $this->decodeJson($rawText);
+        } catch (Throwable) {
+            return $rejected('Fact-check answer was not valid JSON.', $provider);
+        }
+
+        $issues = array_values(array_filter(array_map(
+            fn ($issue): string => $this->cleanInline(is_scalar($issue) ? (string) $issue : (string) json_encode($issue, JSON_UNESCAPED_UNICODE)),
+            is_array($verdict['issues'] ?? null) ? $verdict['issues'] : [],
+        )));
+        $confidence = max(0, min(100, (int) ($verdict['confidence'] ?? 0)));
+
+        return [
+            'approved' => ($verdict['approved'] ?? false) === true && $issues === [],
+            'confidence' => $confidence,
+            'issues' => $issues,
+            'provider' => $provider,
+        ];
+    }
+
+    /**
+     * Ask the editor to fix the problems the fact-check found, using only the source material.
+     * Returns the corrected draft (sources and hashtags unchanged), or null if no usable fix came back.
+     *
+     * @param  array<string, mixed>  $draft
+     * @param  array<int, string>  $issues
+     * @param  array<int, array{url: string, title: string, text: string}>  $evidence
+     * @return array<string, mixed>|null
+     */
+    public function revise(array $draft, array $issues, array $evidence): ?array
+    {
+        $sourceBlocks = [];
+        foreach ($evidence as $index => $item) {
+            $sourceBlocks[] = '[Source ' . ($index + 1) . '] ' . $item['title'] . "\n" . $item['text'];
+        }
+
+        $systemPrompt = implode("\n", [
+            'You are the senior editor at afghanwomeninexile.org. A fact-checker found problems in a draft news article. Fix every problem using ONLY the source material provided.',
+            '- Remove or correct each flagged statement. If a statement cannot be supported by the sources, delete it rather than rewording it.',
+            '- Do not add any new facts, names, numbers, dates, or quotes.',
+            '- Make the Dari text say exactly what the English says, in natural Afghan Dari.',
+            '- Keep the natural, human reporting voice and the same structure. Keep the headline 50-70 characters and the summaries 140-160 characters.',
+            'Return ONLY a JSON object with the keys "title", "title_fa", "summary", "summary_fa", "body", "body_fa".',
+        ]);
+
+        $userPrompt = implode("\n\n", [
+            "PROBLEMS FOUND:\n- " . implode("\n- ", $issues),
+            "SOURCE MATERIAL:\n\n" . implode("\n\n---\n\n", $sourceBlocks),
+            'DRAFT:' . "\n" . json_encode(array_intersect_key($draft, array_flip(['title', 'title_fa', 'summary', 'summary_fa', 'body', 'body_fa'])), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT),
+        ]);
+
+        try {
+            $generated = $this->generate($systemPrompt, $userPrompt, useSearch: false, temperature: 0.2, allowGateway: true);
+            $decoded = $generated !== null ? $this->decodeJson($generated[0]) : null;
+        } catch (Throwable $exception) {
+            Log::info('Automated news revision failed', ['error' => $exception->getMessage()]);
+
+            return null;
+        }
+
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $revised = [
+            'title' => Str::limit($this->cleanInline((string) ($decoded['title'] ?? '')), 255, ''),
+            'title_fa' => Str::limit($this->cleanInline((string) ($decoded['title_fa'] ?? '')), 255, ''),
+            'summary' => Str::limit($this->cleanInline((string) ($decoded['summary'] ?? '')), 300, ''),
+            'summary_fa' => Str::limit($this->cleanInline((string) ($decoded['summary_fa'] ?? '')), 300, ''),
+            'body' => $this->cleanBody((string) ($decoded['body'] ?? '')),
+            'body_fa' => $this->cleanBody((string) ($decoded['body_fa'] ?? '')),
+        ];
+
+        if ($revised['title'] === '' || $revised['body'] === '') {
+            return null;
+        }
+
+        return [...$draft, ...array_map(static fn (string $value): ?string => $value !== '' ? $value : null, $revised)];
+    }
+
+    public function isApprovedUrl(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return $host !== '' && $this->hostMatchesApprovedDomain($host);
+    }
+
+    /**
+     * Call Gemini (trying each fallback model) and then the AiGateway if allowed.
+     * Returns null when nothing could answer and there is no error worth surfacing.
+     *
+     * @return array{0: string, 1: array<string, mixed>, 2: string}|null
+     */
+    private function generate(string $systemPrompt, string $userPrompt, bool $useSearch, float $temperature, bool $allowGateway): ?array
+    {
+        $geminiError = null;
+
+        if (self::hasGeminiKey()) {
+            foreach ($this->geminiModelsToTry() as $model) {
+                try {
+                    [$rawText, $payload] = $this->callGemini($model, $systemPrompt, $userPrompt, $useSearch, $temperature);
+
+                    return [$rawText, $payload, 'Gemini (' . $model . ')'];
+                } catch (Throwable $exception) {
+                    $geminiError = $exception;
+
+                    Log::info('Gemini model unavailable; trying next fallback', [
+                        'model' => $model,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
+            }
+
+            if (! AiGateway::isConfigured()) {
+                throw $geminiError;
+            }
+        }
+
+        // The gateway has no web search, so it can only work from material we hand it.
+        if (! $allowGateway) {
+            if ($geminiError !== null) {
+                throw $geminiError;
+            }
+
+            return null;
+        }
+
+        $provider = $geminiError !== null
+            ? 'AiGateway (fallback — Gemini failed: ' . Str::limit($geminiError->getMessage(), 120) . ')'
+            : 'AiGateway';
+
+        $rawText = $this->gateway->chat([
+            ['role' => 'system', 'content' => $systemPrompt],
+            ['role' => 'user', 'content' => $userPrompt],
+        ]);
+
+        return [$rawText, [], $provider];
     }
 
     /** @return array<int, string> */
@@ -151,7 +315,7 @@ class GeminiNewsEditor
     }
 
     /** @return array{0: string, 1: array<string, mixed>} */
-    private function callGemini(string $model, string $systemPrompt, string $userPrompt, bool $useSearch): array
+    private function callGemini(string $model, string $systemPrompt, string $userPrompt, bool $useSearch, float $temperature): array
     {
         $baseUrl = rtrim((string) config('services.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
         $endpoint = $baseUrl . '/models/' . rawurlencode($model) . ':generateContent';
@@ -171,7 +335,7 @@ class GeminiNewsEditor
                 ],
             ],
             'generationConfig' => [
-                'temperature' => 0.4,
+                'temperature' => $temperature,
             ],
         ];
 
@@ -185,7 +349,7 @@ class GeminiNewsEditor
             'x-goog-api-key' => (string) config('services.gemini.key'),
         ])
             ->acceptJson()
-            ->timeout(45)
+            ->timeout(90)
             ->post($endpoint, $body);
 
         if ($response->failed()) {
@@ -207,32 +371,78 @@ class GeminiNewsEditor
     private function systemPrompt(bool $hasVerifiedFeedItems): string
     {
         $sourceInstruction = $hasVerifiedFeedItems
-            ? 'You are provided with verified articles published in the past 24 hours pulled directly from our exclusive list of approved sources. Base your article strictly on the verified feed items provided below — select the single most significant story about the rights, safety, and situation of Afghan women globally, and cite ONLY the exact URLs from the provided articles.'
+            ? 'You are provided with verified articles published in the past 24 hours pulled directly from our exclusive list of approved sources. Base your article strictly on the verified feed items provided below — select the single most significant story about the rights, safety, and situation of Afghan women globally, and cite the articles you used ONLY by their [number] in `source_ids`. Never write article URLs yourself.'
             : 'Use Google Search to research ONLY the following exclusive list of verified sources for the most significant, verified news from the past 24 hours regarding the rights, safety, and situation of Afghan women globally (inside Afghanistan and in exile):';
 
         return implode("\n", [
             'You are the automated news editor for afghanwomeninexile.org — the Movement of Afghan Women in Exile (MAWIE), whose official Dari name is «جنبش زنان افغان در تبعید».',
             $sourceInstruction,
             ...$this->formattedApprovedSources(),
-            'STRICT SOURCE POLICY: You MUST pull and cite EXCLUSIVELY from the approved sources and domains listed above. Do NOT use, reference, or link to any other news outlet, blog, social post, or domain.',
-            'Never invent or fabricate events, quotes, statistics, or URLs. Only report facts confirmed by one or more of the approved sources published within the past 24 hours.',
-            'Write in a compelling, empathetic, dignified, and journalistic tone suitable for afghanwomeninexile.org.',
-            'Structure the article body with clear section headings using `## Heading` on its own line separated by blank lines (for example: `## Summary of the Event`, `## Impact on the Community`, `## International Response and Outlook`), and reference the approved sources by name within the reporting.',
-            'Do NOT include a raw URL list, `Sources:` section, or `#hashtags` inside `body` or `body_fa` — put source links only in the JSON `sources` array and hashtags only in `hashtags`.',
-            'Do not use markdown bold (**), italics (*), or bullet symbols inside paragraphs — write clean, readable prose separated by blank lines.',
-            'Provide a complete, faithful, natural Dari translation in `title_fa` and `body_fa` (BOTH are required, because Facebook posts are published exclusively in Dari) using the same `## Heading` structure and always referring to MAWIE as «جنبش زنان افغان در تبعید» when mentioned.',
-            'Provide relevant Dari hashtags in `hashtags` using underscores for multi-word tags (for example: `#زنان_افغان`, `#افغانستان`, `#حقوق_بشر`, `#حقوق_زنان`, `#جنبش_زنان_افغان_در_تبعید`).',
+            '',
+            'ACCURACY RULES (these come before everything else):',
+            '- Cite and use EXCLUSIVELY the approved sources and domains listed above. Never use or link any other outlet, blog, or social post.',
+            '- Every fact (names, job titles, numbers, dates, places, quotes, who said or did what) must come from the approved source material. Do not fill gaps from memory, do not guess, and do not round or "improve" numbers.',
+            '- Attribute claims to the outlet or person that made them by name ("according to Amu TV", "UNAMA said"), never with [numbers] in the text. Report allegations as allegations.',
+            '- Quote only words that appear in the source, exactly. If you are unsure of the exact wording, paraphrase without quotation marks.',
+            '- The only background you may add without a source is widely documented context such as the Taliban taking power in August 2021 and their bans on girls\' secondary and university education. No background statistics.',
+            '- Pick a story that is genuinely news from the past 24 hours and clearly about Afghan women or girls. Skip opinion pieces, old stories resurfacing, and stories where Afghan women are only mentioned in passing.',
+            '- If you are not sure a story meets every rule, return {"found": false}. Publishing nothing is always better than publishing something wrong.',
+            '',
+            'VOICE (write like a person, not a machine):',
+            '- Write like an experienced reporter at a small, independent newsroom run by Afghan women: warm, direct, and precise. Not a press release and not a school essay.',
+            '- Open with the news itself in the first sentence: who did what, where, and when. No scene-setting or throat-clearing.',
+            '- Mix short and longer sentences. Use plain, concrete words. Prefer active voice and specific details over adjectives.',
+            '- Never use these overused phrases or anything like them: "in a world where", "delve", "tapestry", "testament to", "navigate the complexities", "landscape", "underscores", "sheds light", "it is worth noting", "plays a crucial role", "in today\'s", "multifaceted", "a stark reminder", "amid growing concerns", "in conclusion", "the road ahead", "only time will tell".',
+            '- Do not end with a moral, a rhetorical question, or a summary of what you already said. End on the most useful concrete fact or on what happens next, if the sources say.',
+            '- Headings are optional. If the story is long enough to need them, use one or two short headings specific to this story (never generic ones like "Summary of the Event", "Background", "Impact" or "Conclusion"), written as `## Heading` on their own line with blank lines around them.',
+            '- Close with one short paragraph on what this means for Afghan women, written from the perspective of the Movement of Afghan Women in Exile. It may explain why the news matters but must not add any new facts, numbers, or quotes.',
+            '- Length: 250 to 550 words in English, depending on how much the sources actually report. Never pad a thin story. No markdown bold, italics, bullet lists, raw URLs, a "Sources:" section, or hashtags inside the body.',
+            '',
+            'DARI:',
+            '- `title_fa`, `summary_fa` and `body_fa` are required, because Facebook posts are published only in Dari.',
+            '- Write natural Afghan Dari as spoken and read in Kabul and Herat, not Iranian Farsi (for example مکتب not مدرسه, پوهنتون where appropriate, شاروالی not شهرداری). It must say exactly what the English says, with nothing added or left out, and read like it was written in Dari, not translated word for word.',
+            '- Always refer to MAWIE as «جنبش زنان افغان در تبعید».',
+            '',
+            'SEARCH AND SOCIAL:',
+            '- `title`: a clear, specific news headline of 50 to 70 characters that names the place or actor and the key fact, using the words people would search for (for example "Afghan women", "Taliban", "girls\' education"). No clickbait, no colons-for-drama, no exaggeration beyond what the sources say.',
+            '- `summary` / `summary_fa`: one or two plain sentences, 140 to 160 characters, that state the news for search results and link previews.',
+            '- `hashtags`: 4 to 6 relevant Dari hashtags using underscores for multi-word tags (for example `#زنان_افغان`, `#افغانستان`, `#حقوق_زنان`, `#جنبش_زنان_افغان_در_تبعید`), plus a topic-specific one when it fits.',
+            '',
             'Return ONLY a single valid JSON object (no commentary before or after it) with these exact keys:',
             '{',
             '  "found": true,',
-            '  "title": "Compelling headline in English (max 160 characters)",',
-            '  "title_fa": "Natural Dari headline (required)",',
-            '  "body": "Full English blog post with ## Headings and blank lines between paragraphs",',
-            '  "body_fa": "Full Dari translation with ## Headings and blank lines between paragraphs (required)",',
-            '  "sources": [{"title": "Approved Source Name — Article Title", "url": "https://..."}],',
-            '  "hashtags": ["#زنان_افغان", "#افغانستان", "#حقوق_بشر", "#حقوق_زنان", "#جنبش_زنان_افغان_در_تبعید"]',
+            '  "title": "English headline, 50-70 characters",',
+            '  "title_fa": "Dari headline",',
+            '  "summary": "English summary, 140-160 characters",',
+            '  "summary_fa": "Dari summary",',
+            '  "body": "English article with blank lines between paragraphs",',
+            '  "body_fa": "Dari article with blank lines between paragraphs",',
+            $hasVerifiedFeedItems
+                ? '  "source_ids": [1, 4],'
+                : '  "sources": [{"title": "Approved Source Name — Article Title", "url": "https://..."}],',
+            '  "hashtags": ["#زنان_افغان", "#افغانستان", "#حقوق_زنان", "#جنبش_زنان_افغان_در_تبعید"]',
             '}',
-            'If none of the approved sources published a verified news story about Afghan women within the past 24 hours, return {"found": false}.',
+            'If no approved source published a story that meets every accuracy rule within the past 24 hours, return {"found": false}.',
+        ]);
+    }
+
+    private function factCheckPrompt(): string
+    {
+        return implode("\n", [
+            'You are the strict fact-checker for afghanwomeninexile.org. A news article was drafted by another writer. Nothing is published unless you approve it, and a wrong story would seriously harm the organization\'s credibility, so when in doubt, reject.',
+            'Check the draft ONLY against the SOURCE MATERIAL provided. Do not use your own knowledge to confirm facts, except widely documented context such as the Taliban taking power in August 2021 and their bans on girls\' secondary and university education.',
+            'Reject the draft if ANY of these is true:',
+            '- A name, job title, organization, number, date, place, or event in the draft is not stated in, or directly implied by, the source material.',
+            '- A quotation is not found word for word in the source material.',
+            '- A claim is attributed to the wrong person or outlet, or an allegation is presented as established fact.',
+            '- The headline or summary exaggerates or goes beyond what the sources report.',
+            '- The closing perspective paragraph introduces new facts, numbers, or quotes.',
+            '- The Dari text adds, removes, or changes any fact compared with the English text.',
+            '- The story is not clearly about Afghan women or girls, or the source material shows it is old news rather than a recent development.',
+            '- Any listed source is about a different event than the draft (check each source\'s own headline and text). The draft must be supported by the sources it cites, not by unrelated material.',
+            '- The source material is too thin to confirm the main claim of the story.',
+            'Return ONLY a single JSON object: {"approved": true or false, "confidence": 0-100, "issues": ["each problem, quoting the exact words from the draft"]}.',
+            '`approved` may be true only when `issues` is empty. `confidence` is how sure you are that every statement in the draft is supported by the sources.',
         ]);
     }
 
@@ -240,7 +450,7 @@ class GeminiNewsEditor
      * @param  array<int, string>  $recentTitles
      * @param  array<int, array{source: string, title: string, url: string, summary: string, published_at: string, score: int}>  $feedArticles
      */
-    private function userPrompt(array $recentTitles, array $feedArticles = []): string
+    private function userPrompt(array $recentTitles, array $feedArticles = [], array $excludedUrls = []): string
     {
         $now = now('UTC')->format('Y-m-d H:i \U\T\C');
         $domains = implode(', ', $this->approvedDomains());
@@ -249,7 +459,7 @@ class GeminiNewsEditor
         ];
 
         if ($feedArticles !== []) {
-            $lines[] = 'Below are verified articles published in the past 24 hours from our approved sources. Choose the single most significant story about Afghan women\'s rights, safety, education, humanitarian conditions, or exile, and draft the complete bilingual blog post in the required JSON format using ONLY facts and URLs from these verified articles:';
+            $lines[] = 'Below are verified articles published in the past 24 hours from our approved sources. Choose the single most significant story about Afghan women\'s rights, safety, education, humanitarian conditions, or exile, and draft the complete bilingual blog post in the required JSON format using ONLY facts from these verified articles, citing them by [number] in `source_ids`:';
             $lines[] = '';
             foreach ($feedArticles as $index => $article) {
                 $num = $index + 1;
@@ -258,6 +468,9 @@ class GeminiNewsEditor
                 $lines[] = "URL: {$article['url']}";
                 if ($article['summary'] !== '') {
                     $lines[] = "Summary: {$article['summary']}";
+                }
+                if (($article['text'] ?? '') !== '') {
+                    $lines[] = 'Article text: ' . Str::limit($article['text'], 3000);
                 }
                 $lines[] = '';
             }
@@ -268,13 +481,113 @@ class GeminiNewsEditor
 
         $recentTitles = array_values(array_filter(array_map('trim', $recentTitles)));
         if ($recentTitles !== []) {
-            $lines[] = 'Avoid repeating stories already published recently on our website:';
-            foreach (array_slice($recentTitles, 0, 10) as $title) {
+            $lines[] = 'These stories are already on our website. Do NOT cover the same event again, even from a different outlet or angle:';
+            foreach (array_slice($recentTitles, 0, 30) as $title) {
                 $lines[] = '- ' . $title;
             }
         }
 
+        $excludedUrls = array_values(array_filter(array_map('trim', $excludedUrls)));
+        if ($feedArticles === [] && $excludedUrls !== []) {
+            $lines[] = 'Do not use these articles; they were already covered or failed our checks:';
+            foreach (array_slice($excludedUrls, 0, 30) as $url) {
+                $lines[] = '- ' . $url;
+            }
+        }
+
         return implode("\n", $lines);
+    }
+
+    /**
+     * Attach the readable article text to the highest-ranked feed items so the story is
+     * written from the full report rather than a one-line RSS summary.
+     *
+     * @param  array<int, array<string, mixed>>  $feedArticles
+     * @return array<int, array<string, mixed>>
+     */
+    private function withArticleText(array $feedArticles, int $limit = 6): array
+    {
+        foreach (array_slice(array_keys($feedArticles), 0, $limit) as $index) {
+            $page = $this->reader->read((string) $feedArticles[$index]['url']);
+            $feedArticles[$index]['text'] = $page['text'] ?? '';
+        }
+
+        return $feedArticles;
+    }
+
+    /**
+     * Sources for a story written from the verified feed: only articles the model cited by number
+     * (or by an exact feed URL), so a mistyped or invented link can never be published.
+     *
+     * @param  array<string, mixed>  $decoded
+     * @param  array<int, array<string, mixed>>  $feedArticles
+     * @return array<int, array{title: string, url: string}>
+     */
+    private function citedFeedSources(array $decoded, array $feedArticles): array
+    {
+        $cited = [];
+
+        foreach ((array) ($decoded['source_ids'] ?? []) as $id) {
+            if (is_numeric($id) && isset($feedArticles[(int) $id - 1])) {
+                $cited[(int) $id - 1] = true;
+            }
+        }
+
+        $indexByUrl = [];
+        foreach ($feedArticles as $index => $article) {
+            $indexByUrl[self::urlKey((string) $article['url'])] = $index;
+        }
+
+        foreach ((array) ($decoded['sources'] ?? []) as $source) {
+            $key = self::urlKey(is_array($source) ? (string) ($source['url'] ?? '') : '');
+            if (isset($indexByUrl[$key])) {
+                $cited[$indexByUrl[$key]] = true;
+            }
+        }
+
+        $sources = [];
+        foreach (array_keys($cited) as $index) {
+            $article = $feedArticles[$index];
+            $sources[] = [
+                'title' => Str::limit(trim(($article['source'] !== '' ? $article['source'] . ' — ' : '') . $article['title']), 200),
+                'url' => (string) $article['url'],
+            ];
+        }
+
+        return array_slice($sources, 0, 8);
+    }
+
+    private static function urlKey(string $url): string
+    {
+        return strtolower(rtrim(trim($url), '/'));
+    }
+
+    /**
+     * Feed titles and summaries for the cited articles, keyed by URL, as fact-check evidence.
+     *
+     * @param  array<int, array{title: string, url: string}>  $sources
+     * @param  array<int, array<string, mixed>>  $feedArticles
+     * @return array<string, string>
+     */
+    private function matchingFeedEvidence(array $sources, array $feedArticles): array
+    {
+        $byUrl = [];
+        foreach ($feedArticles as $article) {
+            $byUrl[self::urlKey((string) $article['url'])] = trim(implode("\n\n", array_filter([
+                ($article['source'] ?? '') . ' — ' . ($article['title'] ?? '') . ' (published ' . ($article['published_at'] ?? '') . ')',
+                $article['summary'] ?? '',
+                $article['text'] ?? '',
+            ])));
+        }
+
+        $evidence = [];
+        foreach ($sources as $source) {
+            if (isset($byUrl[self::urlKey($source['url'])])) {
+                $evidence[$source['url']] = $byUrl[self::urlKey($source['url'])];
+            }
+        }
+
+        return $evidence;
     }
 
     /** @param array<string, mixed> $payload */
@@ -330,6 +643,8 @@ class GeminiNewsEditor
     {
         $body = str_replace(["\r\n", "\r"], "\n", trim($body));
         $body = str_replace(['**', '__'], '', $body);
+        // Drop citation markers like [1] or [2, 5]; sources are listed separately.
+        $body = preg_replace('/\s*\[\d+(?:\s*,\s*\d+)*\]/u', '', $body) ?? $body;
         // Strip a trailing raw Sources/URLs block if the model appended one despite instructions.
         $body = preg_replace('/\n+(?:#{1,4}\s*)?(?:Credible\s+)?Sources\s*:?\s*\n(?:\s*[-*•]\s*.*\n?)+$/iu', '', $body) ?? $body;
         // Ensure blank lines around markdown section headings so News::contentBlocks() always parses them cleanly.
@@ -342,22 +657,17 @@ class GeminiNewsEditor
 
     /**
      * Combine sources cited in the JSON with Google Search grounding chunks,
-     * keeping ONLY entries that belong to the approved source allowlist or verified feed items.
+     * keeping ONLY entries that belong to the approved source allowlist.
      *
      * @param  array<string, mixed>  $payload
-     * @param  array<int, array{source: string, title: string, url: string, summary: string, published_at: string, score: int}>  $feedArticles
      * @return array<int, array{title: string, url: string}>
      */
-    private function mergeSources(mixed $jsonSources, array $payload, array $feedArticles = []): array
+    private function mergeSources(mixed $jsonSources, array $payload): array
     {
         $merged = [];
         $seen = [];
-        $verifiedFeedUrls = [];
-        foreach ($feedArticles as $article) {
-            $verifiedFeedUrls[strtolower(rtrim($article['url'], '/'))] = true;
-        }
 
-        $add = function (string $title, string $url, bool $allowGroundingRedirect = false) use (&$merged, &$seen, $verifiedFeedUrls): void {
+        $add = function (string $title, string $url, bool $allowGroundingRedirect = false) use (&$merged, &$seen): void {
             $url = trim($url);
             $title = trim($title);
 
@@ -366,9 +676,8 @@ class GeminiNewsEditor
             }
 
             $key = strtolower(rtrim($url, '/'));
-            $isVerifiedFeedUrl = isset($verifiedFeedUrls[$key]);
 
-            if (! $isVerifiedFeedUrl && ! $this->isApprovedSource($url, $title, $allowGroundingRedirect)) {
+            if (! $this->isApprovedSource($url, $title, $allowGroundingRedirect)) {
                 return;
             }
 

@@ -14,11 +14,11 @@ use Throwable;
 // official RSS/Atom feeds of the 11 approved sources in config/mawie.php.
 class VerifiedNewsFeed
 {
-    private const WOMEN_PATTERN = '/\b(women|woman|girl|girls|female|gender|maternal|midwi\w*|mother|mothers|widow|widows|daughter|daughters|sister|sisters|feminist|misogyn\w*|apartheid)\b|زنان|زن\b|دختران|دختر\b|بانوان|جنسیت|مادران|بیوه|آپارتاید جنسیتی/iu';
+    public const WOMEN_PATTERN = '/\b(women|woman|girl|girls|female|gender|maternal|midwi\w*|mother|mothers|widow|widows|daughter|daughters|sister|sisters|feminist|misogyn\w*|apartheid)\b|زنان|زن\b|دختران|دختر\b|بانوان|جنسیت|مادران|بیوه|آپارتاید جنسیتی/iu';
 
     private const RIGHTS_PATTERN = '/\b(education|school|schools|university|universities|rights|safety|refugee|refugees|deport\w*|asylum|exile|activist|activists|protest\w*|detain\w*|arrest\w*|humanitarian|aid|health|employment|ban|banned|restriction\w*|harass\w*|violence|flog\w*|forced marriage)\b|آموزش|مکتب|دانشگاه|پوهنتون|حقوق|امنیت|پناهنده|مهاجر|اخراج|تبعید|فعال|اعتراض|بازداشت|بشردوستانه|صحت|کار|ممنوعیت|خشونت/iu';
 
-    private const AFGHAN_PATTERN = '/\b(afghan\w*|kabul|herat|kandahar|balkh|mazar|bamyan|badakhshan|nangarhar|nimroz|helmand|ghazni|khost|taliban|hazara|tajik|pashtun|uzbek)\b|افغان\w*|کابل|هرات|قندهار|بلخ|بامیان|نیمروز|هلمند|طالبان|هزاره/iu';
+    public const AFGHAN_PATTERN = '/\b(afghan\w*|kabul|herat|kandahar|balkh|mazar|bamyan|badakhshan|nangarhar|nimroz|helmand|ghazni|khost|taliban|hazara|tajik|pashtun|uzbek)\b|افغان\w*|کابل|هرات|قندهار|بلخ|بامیان|نیمروز|هلمند|طالبان|هزاره/iu';
 
     /**
      * Collect relevant articles from the past 24 hours across all configured verified feeds.

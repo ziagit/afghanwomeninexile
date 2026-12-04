@@ -31,7 +31,8 @@ class ShareToFacebook implements ShouldQueue
             return;
         }
 
-        $postId = $facebook->publish($this->message(), $this->link(), $this->item->image);
+        $image = $this->item instanceof News ? $this->item->shareImage() : $this->item->image;
+        $postId = $facebook->publish($this->message(), $this->link(), $image);
 
         $this->item->forceFill(['facebook_post_id' => $postId, 'facebook_error' => null])->save();
     }

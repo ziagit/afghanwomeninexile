@@ -206,6 +206,50 @@ XML;
         });
     }
 
+    public function test_feed_story_sources_come_only_from_cited_feed_articles_never_invented_links(): void
+    {
+        config([
+            'services.gemini.key' => null,
+            'services.ai_gateway.url' => 'https://gateway.test',
+            'services.ai_gateway.key' => 'gateway-key',
+        ]);
+
+        $pubDate = now('UTC')->subHours(2)->toRfc2822String();
+        $amuFeed = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+    <item>
+        <title>Afghan women activists call for protection of girls education</title>
+        <link>https://amu.tv/2026/afghan-women-education-appeal</link>
+        <pubDate>{$pubDate}</pubDate>
+        <description>Rights advocates urged support for Afghan women and girls barred from schools.</description>
+    </item>
+</channel></rss>
+XML;
+
+        $draftJson = json_encode([
+            'found' => true,
+            'title' => 'Afghan Women Activists Call for Protection of Girls Education',
+            'title_fa' => 'فعالان زن افغان خواستار حمایت از آموزش دختران شدند',
+            'body' => 'According to Amu TV, Afghan women activists urged support for girls barred from schools.',
+            'body_fa' => 'به گزارش تلویزیون آمو، فعالان زن افغان خواستار حمایت شدند.',
+            'source_ids' => [1, 7],
+            'sources' => [['title' => 'Amu TV', 'url' => 'https://amu.tv/2026/invented-story']],
+        ], JSON_UNESCAPED_UNICODE);
+
+        Http::fake([
+            'https://amu.tv/feed/' => Http::response($amuFeed, 200),
+            'gateway.test/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => $draftJson]]]]),
+            '*' => Http::response('', 404),
+        ]);
+
+        $draft = app(GeminiNewsEditor::class)->draftTopStory();
+
+        $this->assertNotNull($draft);
+        $this->assertSame(['https://amu.tv/2026/afghan-women-education-appeal'], array_column($draft['sources'], 'url'));
+        $this->assertArrayHasKey('https://amu.tv/2026/afghan-women-education-appeal', $draft['feed_evidence']);
+    }
+
     public function test_draft_top_story_returns_null_when_no_verified_story_found(): void
     {
         config(['services.gemini.key' => 'test-gemini-key']);

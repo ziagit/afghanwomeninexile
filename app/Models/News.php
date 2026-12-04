@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\HasDariTranslation;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class News extends Model
 {
@@ -14,10 +15,15 @@ class News extends Model
         'title_fa',
         'body',
         'body_fa',
+        'summary',
+        'summary_fa',
         'sources',
         'hashtags',
         'is_automated',
+        'fact_check',
         'image',
+        'banner_image',
+        'banner_image_fa',
         'published_at',
     ];
 
@@ -27,7 +33,35 @@ class News extends Model
             'published_at' => 'date',
             'sources' => 'array',
             'is_automated' => 'boolean',
+            'fact_check' => 'array',
         ];
+    }
+
+    // The photo to show visitors: the headline banner in their language when there is one, otherwise the plain photo.
+    public function displayImage(): ?string
+    {
+        return $this->translated('banner_image') ?: $this->image;
+    }
+
+    // The photo posted to Facebook, matching the post's language (Dari whenever a Dari copy exists).
+    public function shareImage(): ?string
+    {
+        $hasDari = filled($this->title_fa) || filled($this->body_fa);
+
+        return ($hasDari ? $this->banner_image_fa : $this->banner_image) ?: $this->image;
+    }
+
+    public function hasBanner(): bool
+    {
+        return filled($this->translated('banner_image'));
+    }
+
+    // One- or two-sentence description for search results and link previews, in the visitor's language.
+    public function metaDescription(): string
+    {
+        $summary = trim((string) $this->translated('summary'));
+
+        return $summary !== '' ? $summary : Str::limit(implode(' ', $this->paragraphs()), 160);
     }
 
     /**

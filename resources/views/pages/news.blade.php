@@ -16,8 +16,8 @@
                     @endphp
                     <a class="news-card{{ $isLead ? ' news-card--lead' : '' }}" href="{{ localized_route('media.show', $newsItem) }}">
                         <div class="news-card__media">
-                            @if($newsItem->image)
-                                <img src="{{ asset('storage/'.$newsItem->image) }}" alt="{{ $title }}" loading="{{ $isLead ? 'eager' : 'lazy' }}">
+                            @if($newsItem->displayImage())
+                                <img @class(['news-banner-image' => $newsItem->hasBanner()]) src="{{ asset('storage/'.$newsItem->displayImage()) }}" alt="{{ $title }}" loading="{{ $isLead ? 'eager' : 'lazy' }}">
                             @else
                                 <x-media-placeholder :label="__('Photo coming soon')" />
                             @endif

@@ -8,6 +8,7 @@ use App\Models\News;
 use App\Services\AutomatedNewsPublisher;
 use App\Services\FacebookPage;
 use App\Services\GeminiNewsEditor;
+use App\Support\NewsBanner;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -79,12 +80,19 @@ class NewsController extends Controller
 
         $news->update($data);
 
+        // Automated stories carry the headline on their photo, so redraw it when either changes.
+        if ($news->is_automated && $news->wasChanged(['title', 'title_fa', 'image'])) {
+            (new NewsBanner($news))->save();
+        }
+
         return redirect()->route('admin.news.index')->with('status', 'News updated successfully.' . $this->shareToFacebook($request, $news));
     }
 
     public function destroy(News $news): RedirectResponse
     {
         $this->deleteImage($news->image);
+        $this->deleteImage($news->banner_image);
+        $this->deleteImage($news->banner_image_fa);
         $news->delete();
 
         return redirect()->route('admin.news.index')->with('status', 'News deleted successfully.');
@@ -102,6 +110,11 @@ class NewsController extends Controller
         } catch (Throwable $exception) {
             return redirect()->route('admin.news.index')
                 ->with('upload_error', 'Could not generate automated news: ' . $exception->getMessage());
+        }
+
+        if ($result['status'] === 'rejected') {
+            return redirect()->route('admin.news.index')
+                ->with('upload_error', 'The drafted story "' . $result['title'] . '" failed the accuracy checks, so nothing was published: ' . implode(' ', $result['issues']));
         }
 
         if ($result['status'] !== 'published' || ! $result['news'] instanceof News) {

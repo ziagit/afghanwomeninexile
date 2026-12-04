@@ -179,7 +179,9 @@ $publicRoutes = function () {
 
         return view('pages.news-item', [
             'pageTitle' => $title,
-            'metaDescription' => Str::limit(implode(' ', $news->paragraphs()), 160),
+            'metaDescription' => $news->metaDescription(),
+            'ogImage' => $news->displayImage() ? asset('storage/'.$news->displayImage()) : null,
+            'ogType' => 'article',
             'newsItem' => $news,
         ]);
     })->name('media.show');

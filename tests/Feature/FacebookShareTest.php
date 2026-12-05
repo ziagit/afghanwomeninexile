@@ -77,6 +77,28 @@ class FacebookShareTest extends TestCase
             && $request->isMultipart());
     }
 
+    public function test_activity_is_shared_with_its_full_text(): void
+    {
+        Http::fake(['graph.facebook.com/*' => Http::response(['id' => '111_555'])]);
+        $longParagraph = str_repeat('جمله‌ای طولانی درباره حقوق زنان. ', 40);
+
+        $this->post(route('admin.activities.store'), [
+            'name' => 'Statement',
+            'published_at' => '2026-12-05',
+            'title' => 'Statement',
+            'title_fa' => 'بیانیه',
+            'body' => 'English text.',
+            'body_fa' => "پاراگراف اول.\n\nپاراگراف دوم.\n\n{$longParagraph}\n\nپاراگراف آخر.",
+            'share_facebook' => '1',
+        ])->assertRedirect(route('admin.activities.index'));
+
+        $activity = Activity::firstOrFail();
+
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://graph.facebook.com/v27.0/111/feed'
+            && $request['link'] === route('fa.activities.show', $activity->id)
+            && $request['message'] === "بیانیه\n\nپاراگراف اول.\n\nپاراگراف دوم.\n\n" . trim($longParagraph) . "\n\nپاراگراف آخر.");
+    }
+
     public function test_nothing_is_posted_when_share_is_not_ticked(): void
     {
         Http::fake();

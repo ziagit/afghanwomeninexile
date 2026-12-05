@@ -66,7 +66,10 @@ class ShareToFacebook implements ShouldQueue
             ))
             : array_values(array_filter(array_map('trim', preg_split("/\R{2,}/", trim($bodySource)) ?: [])));
 
-        $excerpt = Str::limit(implode("\n\n", array_slice($paragraphs, 0, 2)), 600);
+        // Activities (statements, events) go out in full; news stays a short teaser that links to the site.
+        $excerpt = $item instanceof News
+            ? Str::limit(implode("\n\n", array_slice($paragraphs, 0, 2)), 600)
+            : implode("\n\n", $paragraphs);
         $hashtags = $item instanceof News ? implode(' ', $item->hashtagList()) : '';
 
         return collect([$title, $excerpt, $hashtags])->filter()->implode("\n\n");

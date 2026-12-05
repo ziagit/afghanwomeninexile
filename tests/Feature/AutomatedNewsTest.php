@@ -25,8 +25,9 @@ class AutomatedNewsTest extends TestCase
             'services.meta.graph_version' => 'v27.0',
             'services.meta.page_id' => '111',
             'services.meta.page_access_token' => 'page-token',
-            'mawie.automated_news.post_times' => ['06:00', '11:00', '17:00'],
-            'mawie.automated_news.min_hours_between_posts' => 3,
+            'mawie.automated_news.post_days' => ['mon', 'wed', 'fri'],
+            'mawie.automated_news.post_times' => ['11:00'],
+            'mawie.automated_news.min_hours_between_posts' => 24,
         ]);
 
         Carbon::setTestNow(Carbon::parse('2026-12-04 12:00:00', 'UTC'));
@@ -134,18 +135,12 @@ class AutomatedNewsTest extends TestCase
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'graph.facebook.com'));
     }
 
-    public function test_command_waits_for_the_next_post_time_unless_forced(): void
+    public function test_command_waits_for_the_next_post_day_unless_forced(): void
     {
-        // Both stories due by 12:00 UTC (06:00 and 11:00) are already out.
-        foreach (['06:05', '11:02'] as $time) {
-            $news = News::create([
-                'title' => 'Earlier automated story ' . $time,
-                'body' => 'Existing automated article.',
-                'published_at' => today(),
-                'is_automated' => true,
-            ]);
-            $news->forceFill(['created_at' => Carbon::parse('2026-12-04 ' . $time, 'UTC')])->save();
-        }
+        // Thursday: Monday's and Wednesday's stories are out, Friday's is not due yet.
+        Carbon::setTestNow(Carbon::parse('2026-12-03 12:00:00', 'UTC'));
+        $this->automatedStoryAt('2026-11-30 11:05');
+        $this->automatedStoryAt('2026-12-02 11:04');
 
         Http::fake([
             'generativelanguage.googleapis.com/*' => $this->fakeGemini(),
@@ -155,7 +150,7 @@ class AutomatedNewsTest extends TestCase
         ]);
 
         $this->artisan('news:publish-automated')
-            ->expectsOutputToContain('The next post time is 17:00 UTC.')
+            ->expectsOutputToContain('The next post time is Friday 11:00 UTC.')
             ->assertExitCode(0);
 
         Http::assertNothingSent();
@@ -169,20 +164,31 @@ class AutomatedNewsTest extends TestCase
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'graph.facebook.com'));
     }
 
-    public function test_command_catches_up_on_a_missed_post_time_but_keeps_posts_apart(): void
+    public function test_command_publishes_at_most_three_stories_a_week(): void
     {
-        $news = News::create([
-            'title' => 'Morning story',
-            'body' => 'Existing automated article.',
-            'published_at' => today(),
-            'is_automated' => true,
-        ]);
-        $news->forceFill(['created_at' => Carbon::parse('2026-12-04 10:30', 'UTC')])->save();
+        foreach (['2026-11-30 11:05', '2026-12-01 09:00', '2026-12-02 11:05'] as $time) {
+            $this->automatedStoryAt($time);
+        }
 
         Http::fake(['*' => Http::response('', 404)]);
 
         $this->artisan('news:publish-automated')
-            ->expectsOutputToContain('waiting at least 3 hours between stories')
+            ->expectsOutputToContain('All 3 automated stories for this week are already published.')
+            ->assertExitCode(0);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_command_catches_up_on_a_missed_post_day_but_keeps_posts_apart(): void
+    {
+        // Wednesday's story only went out on Thursday evening, so Friday's waits a full day after it.
+        $this->automatedStoryAt('2026-11-30 11:05');
+        $this->automatedStoryAt('2026-12-03 20:00');
+
+        Http::fake(['*' => Http::response('', 404)]);
+
+        $this->artisan('news:publish-automated')
+            ->expectsOutputToContain('waiting at least 24 hours between stories')
             ->assertExitCode(0);
 
         Http::assertNothingSent();
@@ -311,6 +317,19 @@ class AutomatedNewsTest extends TestCase
      *
      * @param  array<string, mixed>  ...$verdicts
      */
+    private function automatedStoryAt(string $time): News
+    {
+        $news = News::create([
+            'title' => 'Earlier automated story ' . $time,
+            'body' => 'Existing automated article.',
+            'published_at' => today(),
+            'is_automated' => true,
+        ]);
+        $news->forceFill(['created_at' => Carbon::parse($time, 'UTC')])->save();
+
+        return $news;
+    }
+
     private function fakeGemini(array ...$verdicts): \Closure
     {
         $verdicts = $verdicts ?: [['approved' => true, 'confidence' => 96, 'issues' => []]];

@@ -130,8 +130,10 @@ return [
     // Automated news cadence and quality bar. Post times are UTC; one story is published per
     // time once it has passed, so running the command hourly catches up after a failed attempt.
     'automated_news' => [
-        'post_times' => array_values(array_filter(array_map('trim', explode(',', (string) env('NEWS_POST_TIMES', '06:00,11:00,17:00'))))),
-        'min_hours_between_posts' => (int) env('NEWS_MIN_HOURS_BETWEEN_POSTS', 3),
+        // One story on each post day at each post time (UTC), so the defaults give at most 3 stories a week.
+        'post_days' => array_values(array_filter(array_map('trim', explode(',', (string) env('NEWS_POST_DAYS', 'mon,wed,fri'))))),
+        'post_times' => array_values(array_filter(array_map('trim', explode(',', (string) env('NEWS_POST_TIMES', '11:00'))))),
+        'min_hours_between_posts' => (int) env('NEWS_MIN_HOURS_BETWEEN_POSTS', 24),
         // The independent fact-check must approve every claim with at least this confidence (0-100).
         'min_fact_check_confidence' => (int) env('NEWS_MIN_FACT_CHECK_CONFIDENCE', 90),
         'min_words' => 200,

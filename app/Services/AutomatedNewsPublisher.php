@@ -6,6 +6,7 @@ use App\Jobs\ShareToFacebook;
 use App\Models\News;
 use App\Support\NewsBanner;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -16,6 +17,9 @@ use Throwable;
 class AutomatedNewsPublisher
 {
     private const REJECTED_URLS_CACHE_KEY = 'automated-news:rejected-urls';
+
+    // Days after Monday, for NEWS_POST_DAYS values such as "mon,wed,fri".
+    private const WEEKDAYS = ['mon' => 0, 'tue' => 1, 'wed' => 2, 'thu' => 3, 'fri' => 4, 'sat' => 5, 'sun' => 6];
 
     // Stock phrases that make text read as machine-written; two or more fail the draft.
     private const STOCK_PHRASES = [
@@ -188,31 +192,24 @@ class AutomatedNewsPublisher
     public function notDueReason(): ?string
     {
         $now = now('UTC');
-        $slots = collect(config('mawie.automated_news.post_times', []))
-            ->filter(static fn ($time): bool => is_string($time) && preg_match('/^\d{1,2}:\d{2}$/', $time) === 1)
-            ->map(static fn (string $time): Carbon => $now->copy()->setTimeFromTimeString($time))
-            ->sort()
-            ->values();
+        $weekStart = $now->copy()->startOfWeek(Carbon::MONDAY);
+        $slots = $this->weeklySlots($weekStart);
 
-        if ($slots->isEmpty()) {
-            $slots = collect([$now->copy()->setTime(9, 0)]);
-        }
-
-        $automatedToday = News::query()
+        $automatedThisWeek = News::query()
             ->where('is_automated', true)
-            ->where('created_at', '>=', $now->copy()->startOfDay())
+            ->where('created_at', '>=', $weekStart)
             ->count();
 
-        if ($automatedToday >= $slots->count()) {
-            return "All {$slots->count()} automated stories for today are already published.";
+        if ($automatedThisWeek >= $slots->count()) {
+            return "All {$slots->count()} automated stories for this week are already published.";
         }
 
         $dueSlots = $slots->filter(static fn (Carbon $slot): bool => $slot->lte($now))->count();
-        if ($automatedToday >= $dueSlots) {
-            return 'The next post time is ' . $slots[$automatedToday]->format('H:i') . ' UTC.';
+        if ($automatedThisWeek >= $dueSlots) {
+            return 'The next post time is ' . $slots[$automatedThisWeek]->format('l H:i') . ' UTC.';
         }
 
-        $minHours = (int) config('mawie.automated_news.min_hours_between_posts', 3);
+        $minHours = (int) config('mawie.automated_news.min_hours_between_posts', 24);
         $lastPostedAt = News::query()->where('is_automated', true)->max('created_at');
 
         if ($lastPostedAt !== null && Carbon::parse($lastPostedAt, 'UTC')->gt($now->copy()->subHours($minHours))) {
@@ -220,6 +217,28 @@ class AutomatedNewsPublisher
         }
 
         return null;
+    }
+
+    /**
+     * This week's post times (UTC): every configured post time on every configured post day, in order.
+     *
+     * @return Collection<int, Carbon>
+     */
+    private function weeklySlots(Carbon $weekStart): Collection
+    {
+        $days = collect(config('mawie.automated_news.post_days', []))
+            ->map(static fn ($day): ?int => self::WEEKDAYS[strtolower(substr(trim((string) $day), 0, 3))] ?? null)
+            ->filter(static fn (?int $day): bool => $day !== null)
+            ->unique();
+
+        $times = collect(config('mawie.automated_news.post_times', []))
+            ->filter(static fn ($time): bool => is_string($time) && preg_match('/^\d{1,2}:\d{2}$/', $time) === 1);
+
+        return ($days->isEmpty() ? collect([0, 2, 4]) : $days)
+            ->crossJoin($times->isEmpty() ? ['11:00'] : $times->all())
+            ->map(static fn (array $slot): Carbon => $weekStart->copy()->addDays($slot[0])->setTimeFromTimeString($slot[1]))
+            ->sort()
+            ->values();
     }
 
     /**

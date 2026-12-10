@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\NewsController;
 use App\Http\Controllers\Admin\VerificationController as AdminVerificationController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\MessengerWebhookController;
+use App\Http\Controllers\SitemapController;
 use App\Http\Controllers\VerificationController;
 use App\Support\YouTubeChannel;
 use Illuminate\Support\Facades\Route;
@@ -214,6 +215,8 @@ $publicRoutes = function () {
 
 Route::middleware('locale:en')->group($publicRoutes);
 Route::prefix('fa')->name('fa.')->middleware('locale:fa')->group($publicRoutes);
+
+Route::get('/sitemap.xml', [SitemapController::class, 'index'])->name('sitemap');
 
 // Facebook Messenger: Meta verifies the URL with a GET, then POSTs each new message.
 Route::get('/webhooks/messenger', [MessengerWebhookController::class, 'verify'])->name('webhooks.messenger.verify');

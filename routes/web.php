@@ -122,18 +122,23 @@ $publicRoutes = function () {
     Route::get('/activities/{activity}', function (Activity $activity) {
         $paragraphs = $activity->paragraphs();
         $title = $activity->translated('title');
+        $image = $activity->image ? asset('storage/' . $activity->image) : null;
 
         return view('pages.activity', [
             'pageTitle' => $title,
             'metaDescription' => Str::limit(implode(' ', $paragraphs), 160),
+            'ogImage' => $image,
+            'ogType' => 'article',
             'activity' => [
                 'id' => $activity->id,
                 'tag' => $activity->typeLabel(),
                 'sub' => $activity->translated('name') ?: __('Advocacy'),
                 'title' => $title,
                 'paragraphs' => $paragraphs,
-                'image' => $activity->image ? asset('storage/' . $activity->image) : null,
+                'image' => $image,
                 'imageAlt' => $title,
+                'publishedAt' => $activity->published_at ?? $activity->created_at,
+                'updatedAt' => $activity->updated_at,
             ],
         ]);
     })->name('activities.show');

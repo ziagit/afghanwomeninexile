@@ -3,8 +3,9 @@
 @section('content')
 @php($title = $newsItem->translated('title'))
 @push('head')
+{{-- "@@context" is Blade's escape for "@context"; unescaped, Blade compiles it as its own @context directive. --}}
 <script type="application/ld+json">{!! json_encode(array_filter([
-    '@context' => 'https://schema.org',
+    '@@context' => 'https://schema.org',
     '@type' => 'NewsArticle',
     'headline' => \Illuminate\Support\Str::limit($title, 110, ''),
     'description' => $newsItem->metaDescription(),

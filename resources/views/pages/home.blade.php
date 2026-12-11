@@ -1,6 +1,24 @@
 @extends('layouts.app')
 
 @section('content')
+@push('head')
+{{-- "@@context" is Blade's escape for "@context"; unescaped, Blade compiles it as its own @context directive. --}}
+<script type="application/ld+json">{!! json_encode([
+    '@@context' => 'https://schema.org',
+    '@type' => 'NGO',
+    'name' => 'Movement of Afghan Women in Exile',
+    'alternateName' => ['MAWIE', 'جنبش زنان افغان در تبعید'],
+    'url' => url('/'),
+    'logo' => asset('logo.png'),
+    'description' => $metaDescription,
+    'email' => 'info@afghanwomeninexile.org',
+    'sameAs' => [
+        'https://www.facebook.com/profile.php?id=100063624367243',
+        'https://www.instagram.com/movement_afg_women_in_exile',
+        config('mawie.youtube.channel_url'),
+    ],
+], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) !!}</script>
+@endpush
 <section class="hero">
     <div class="wrap">
         <span class="eyebrow">{{ __('The Movement of Afghan women in Exile') }}</span>

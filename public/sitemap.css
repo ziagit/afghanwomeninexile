@@ -1,0 +1,63 @@
+/* Shows sitemap.xml as a readable list in browsers. Search engines read the XML and ignore this.
+   Plain CSS rather than XSLT, which Chrome no longer supports. */
+@namespace url(http://www.sitemaps.org/schemas/sitemap/0.9);
+@namespace xhtml url(http://www.w3.org/1999/xhtml);
+
+urlset {
+    --bg: #fff; --fg: #1f2328; --muted: #656d76; --line: #d8dee4; --link: #0b5cad;
+    /* A column so the ::after note can be moved up under the ::before heading. */
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    margin: 0;
+    padding: 24px max(16px, calc((100% - 1100px) / 2));
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+    urlset { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --link: #4c9aff; }
+}
+
+urlset::before {
+    content: "Sitemap";
+    order: -2;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+urlset::after {
+    content: "Every page on afghanwomeninexile.org, in English and Dari (/fa). This file is for search engines.";
+    order: -1;
+    margin-bottom: 16px;
+    color: var(--muted);
+}
+
+url {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 24px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+}
+
+url:first-of-type { border-top: 1px solid var(--line); }
+
+loc {
+    flex: 1 1 360px;
+    color: var(--link);
+    word-break: break-all;
+}
+
+lastmod, priority {
+    color: var(--muted);
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+lastmod::before { content: "Updated "; }
+priority::before { content: "Priority "; }
+
+xhtml|link { display: none; }

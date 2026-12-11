@@ -27,10 +27,11 @@ class FacebookPage
         $token = config('services.meta.page_access_token');
 
         if ($imagePath && Storage::disk('public')->exists($imagePath)) {
-            // Photo posts can't carry a link preview, so the link goes at the end of the caption.
+            // Photo posts can't carry a link preview, so the link goes at the end of the caption
+            // (unless the message already lists it).
             $response = Http::attach('source', Storage::disk('public')->get($imagePath), basename($imagePath))
                 ->post($endpoint . '/photos', [
-                    'caption' => $message . "\n\n" . $link,
+                    'caption' => str_contains($message, $link) ? $message : $message . "\n\n" . $link,
                     'access_token' => $token,
                 ]);
 

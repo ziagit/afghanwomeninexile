@@ -42,11 +42,24 @@ class ShareToFacebook implements ShouldQueue
         $this->item->forceFill(['facebook_error' => Str::limit($exception->getMessage(), 500)])->save();
     }
 
-    // Always shares the Dari version when available (falling back to English only if Dari is empty).
+    // Shares the Dari version when available (falling back to English only if Dari is empty).
+    // Activities in both languages go out in full: Dari first, then the English translation under it.
     private function message(): string
     {
         $item = $this->item;
         $hasDari = filled($item->title_fa) || filled($item->body_fa);
+
+        if ($item instanceof Activity && $hasDari && filled($item->body)) {
+            return collect([
+                $item->title_fa,
+                implode("\n\n", $this->paragraphs((string) $item->body_fa)),
+                '———',
+                $item->title,
+                implode("\n\n", $this->paragraphs((string) $item->body)),
+                '📄 متن کامل: ' . route('fa.activities.show', $item->id),
+                '📄 Full text in English: ' . route('activities.show', $item->id),
+            ])->filter()->implode("\n\n");
+        }
 
         $title = $hasDari
             ? (filled($item->title_fa) ? $item->title_fa : null)
@@ -64,7 +77,7 @@ class ShareToFacebook implements ShouldQueue
                     static fn (array $block): bool => $block['type'] === 'paragraph',
                 ),
             ))
-            : array_values(array_filter(array_map('trim', preg_split("/\R{2,}/", trim($bodySource)) ?: [])));
+            : $this->paragraphs($bodySource);
 
         // Activities (statements, events) go out in full; news stays a short teaser that links to the site.
         $excerpt = $item instanceof News
@@ -73,6 +86,12 @@ class ShareToFacebook implements ShouldQueue
         $hashtags = $item instanceof News ? implode(' ', $item->hashtagList()) : '';
 
         return collect([$title, $excerpt, $hashtags])->filter()->implode("\n\n");
+    }
+
+    /** @return array<int, string> */
+    private function paragraphs(string $body): array
+    {
+        return array_values(array_filter(array_map('trim', preg_split("/\R{2,}/", trim($body)) ?: [])));
     }
 
     private function link(): string

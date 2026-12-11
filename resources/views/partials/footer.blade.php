@@ -44,7 +44,7 @@
                             <path d="m10 9 5.5 3-5.5 3V9Z" fill="currentColor"/>
                         </svg>
                     </a>
-                    <a href="https://www.instagram.com/movement_afg_women_in_exile_" target="_blank" rel="noreferrer" aria-label="Instagram">
+                    <a href="https://www.instagram.com/movement_afg_women_in_exile" target="_blank" rel="noreferrer" aria-label="Instagram">
                         <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                             <rect x="4.5" y="4.5" width="15" height="15" rx="4" fill="none" stroke="currentColor" stroke-width="1.9"/>
                             <circle cx="12" cy="12" r="3.4" fill="none" stroke="currentColor" stroke-width="1.9"/>
